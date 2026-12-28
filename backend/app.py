@@ -31,7 +31,10 @@ def parse_body(event):
         if event.get("isBase64Encoded"):
             import base64
             raw = base64.b64decode(raw).decode("utf-8")
-        return json.loads(raw)
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("Request body must be a JSON object.")
+        return parsed
     except (ValueError, UnicodeDecodeError):
         raise ValueError("Request body must be valid JSON.")
 
@@ -94,7 +97,7 @@ def handler(event, context):
             content_type = body.get("contentType")
             expected_size = body.get("expectedSizeBytes")
             segment_id = body.get("segmentId")
-            if content_type not in ALLOWED_TYPES:
+            if not isinstance(content_type, str) or content_type.split(";", 1)[0].strip().lower() not in ALLOWED_TYPES:
                 return response(415, {"error": {"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Audio media type is not supported."}})
             if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 1 or expected_size > MAX_BYTES:
                 return response(400, {"error": {"code": "INVALID_MEDIA_SIZE", "message": "Expected size must be between 1 byte and 200 MiB."}})
@@ -177,7 +180,7 @@ def handler(event, context):
             )
             head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
             actual_size = int(head.get("ContentLength", 0))
-            if actual_size < 1 or actual_size > asset["expectedSizeBytes"] or actual_size > MAX_BYTES:
+            if actual_size < 1 or actual_size != asset["expectedSizeBytes"] or actual_size > MAX_BYTES:
                 s3.delete_object(Bucket=bucket, Key=asset["objectKey"])
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
@@ -189,7 +192,7 @@ def handler(event, context):
             updated = now()
             table.update_item(
                 Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                UpdateExpression="SET #state = :state, actualSizeBytes = :size, updatedAt = :updated",
+                UpdateExpression="SET #state = :state, actualSizeBytes = :size, updatedAt = :updated REMOVE expiresIn",
                 ConditionExpression="#state = :pending",
                 ExpressionAttributeNames={"#state": "state"},
                 ExpressionAttributeValues={":state": "UPLOADED", ":pending": "UPLOAD_PENDING", ":size": actual_size, ":updated": updated},
