@@ -1,0 +1,149 @@
+import json
+import math
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+
+import boto3
+from botocore.config import Config
+
+dynamodb = boto3.resource("dynamodb")
+s3 = boto3.client("s3", config=Config(signature_version="s3v4"))
+table = dynamodb.Table(os.environ["TABLE_NAME"])
+bucket = os.environ["MEDIA_BUCKET"]
+MAX_BYTES = 200 * 1024 * 1024
+PART_BYTES = 8 * 1024 * 1024
+ALLOWED_TYPES = {"audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"}
+
+
+def response(status, body):
+    return {
+        "statusCode": status,
+        "headers": {"content-type": "application/json", "cache-control": "no-store"},
+        "body": json.dumps(body),
+    }
+
+
+def parse_body(event):
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64
+            raw = base64.b64decode(raw).decode("utf-8")
+        return json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        raise ValueError("Request body must be valid JSON.")
+
+
+def user_id(event):
+    claims = (((event.get("requestContext") or {}).get("authorizer") or {})
+              .get("jwt") or {}).get("claims") or {}
+    value = claims.get("sub")
+    if not value:
+        raise PermissionError("A valid authenticated user is required.")
+    return str(value)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def handler(event, context):
+    try:
+        uid = user_id(event)
+        method = event.get("requestContext", {}).get("http", {}).get("method", "")
+        path = event.get("rawPath", "")
+
+        if method == "POST" and path.endswith("/recording-sessions"):
+            body = parse_body(event)
+            consent_id = body.get("consentId")
+            speaker_type = body.get("speakerType")
+            if not isinstance(consent_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", consent_id):
+                return response(400, {"error": {"code": "INVALID_CONSENT_REFERENCE", "message": "A valid consent reference is required."}})
+            if speaker_type not in {"own_voice", "explicitly_authorized_speaker"}:
+                return response(400, {"error": {"code": "INVALID_SPEAKER_TYPE", "message": "Speaker type is not supported."}})
+            if body.get("authorizationConfirmed") is not True:
+                return response(403, {"error": {"code": "AUTHORIZATION_REQUIRED", "message": "Explicit authorization confirmation is required."}})
+            session_id = str(uuid.uuid4())
+            created = now()
+            table.put_item(
+                Item={
+                    "pk": f"USER#{uid}", "sk": f"SESSION#{session_id}",
+                    "entityType": "SESSION", "sessionId": session_id,
+                    "state": "CREATED", "consentId": consent_id,
+                    "speakerType": speaker_type, "createdAt": created,
+                    "updatedAt": created,
+                },
+                ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
+            )
+            return response(201, {"sessionId": session_id, "state": "CREATED", "createdAt": created})
+
+        match = re.fullmatch(r"/v1/recording-sessions/([0-9a-fA-F-]{36})/assets", path)
+        if method == "POST" and match:
+            session_id = match.group(1)
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if not session:
+                return response(404, {"error": {"code": "SESSION_NOT_FOUND", "message": "Recording session was not found."}})
+            body = parse_body(event)
+            content_type = body.get("contentType")
+            expected_size = body.get("expectedSizeBytes")
+            segment_id = body.get("segmentId")
+            if content_type not in ALLOWED_TYPES:
+                return response(415, {"error": {"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Audio media type is not supported."}})
+            if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 1 or expected_size > MAX_BYTES:
+                return response(400, {"error": {"code": "INVALID_MEDIA_SIZE", "message": "Expected size must be between 1 byte and 200 MiB."}})
+            if not isinstance(segment_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", segment_id):
+                return response(400, {"error": {"code": "INVALID_SEGMENT_ID", "message": "Segment reference is invalid."}})
+
+            asset_id = str(uuid.uuid4())
+            object_key = f"raw/{uid}/{session_id}/{asset_id}"
+            upload = s3.create_multipart_upload(
+                Bucket=bucket, Key=object_key, ContentType=content_type,
+                ServerSideEncryption="AES256",
+                Metadata={"session-id": session_id, "asset-id": asset_id},
+            )
+            part_count = math.ceil(expected_size / PART_BYTES)
+            parts = []
+            try:
+                for number in range(1, part_count + 1):
+                    url = s3.generate_presigned_url(
+                        "upload_part",
+                        Params={"Bucket": bucket, "Key": object_key,
+                                "UploadId": upload["UploadId"], "PartNumber": number},
+                        ExpiresIn=600,
+                    )
+                    parts.append({"partNumber": number, "url": url})
+                created = now()
+                table.put_item(
+                    Item={
+                        "pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}",
+                        "entityType": "ASSET", "assetId": asset_id,
+                        "sessionId": session_id, "segmentId": segment_id,
+                        "objectKey": object_key, "uploadId": upload["UploadId"],
+                        "contentType": content_type, "expectedSizeBytes": expected_size,
+                        "partCount": part_count, "state": "UPLOAD_PENDING",
+                        "createdAt": created, "expiresIn": int(datetime.now(timezone.utc).timestamp()) + 3600,
+                    },
+                    ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
+                )
+            except Exception:
+                s3.abort_multipart_upload(Bucket=bucket, Key=object_key, UploadId=upload["UploadId"])
+                raise
+            return response(201, {
+                "assetId": asset_id, "uploadId": upload["UploadId"],
+                "partSizeBytes": PART_BYTES, "parts": parts,
+                "expiresInSeconds": 600,
+            })
+
+        return response(404, {"error": {"code": "NOT_FOUND", "message": "Route was not found."}})
+    except PermissionError:
+        return response(401, {"error": {"code": "UNAUTHENTICATED", "message": "A valid authenticated user is required."}})
+    except ValueError as exc:
+        return response(400, {"error": {"code": "INVALID_REQUEST", "message": str(exc)}})
+    except Exception:
+        print(json.dumps({"level": "ERROR", "message": "request_failed", "requestId": getattr(context, "aws_request_id", "unknown")}))
+        return response(500, {"error": {"code": "INTERNAL_ERROR", "message": "The request could not be completed.", "retryable": True}})
