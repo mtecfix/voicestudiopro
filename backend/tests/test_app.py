@@ -105,12 +105,12 @@ class ConsentValidationTests(unittest.TestCase):
 
 
 class ConsentEndpointTests(unittest.TestCase):
-    def event(self, route, body, path_parameters=None):
+    def event(self, route, body, path_parameters=None, method="POST"):
         return {
             "routeKey": route,
             "pathParameters": path_parameters or {},
             "requestContext": {
-                "http": {"method": "POST"},
+                "http": {"method": method},
                 "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
             },
             "body": json.dumps(body),
@@ -226,6 +226,7 @@ class ConsentEndpointTests(unittest.TestCase):
             result = app.handler(self.event(
                 "GET /recording-sessions/{sessionId}", {},
                 {"sessionId": session_id},
+                method="GET",
             ), None)
         self.assertEqual(result["statusCode"], 200)
         payload = json.loads(result["body"])
@@ -245,6 +246,7 @@ class ConsentEndpointTests(unittest.TestCase):
             result = app.handler(self.event(
                 "GET /recording-sessions/{sessionId}", {},
                 {"sessionId": str(uuid.uuid4())},
+                method="GET",
             ), None)
         self.assertEqual(result["statusCode"], 404)
         query.assert_not_called()
