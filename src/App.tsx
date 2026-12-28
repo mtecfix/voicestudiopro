@@ -76,6 +76,27 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
+  async function handleSignOut() {
+    try {
+      await signOutUser();
+    } finally {
+      if (timerRef.current) window.clearInterval(timerRef.current);
+      timerRef.current = null;
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      Object.values(clips).forEach((url) => URL.revokeObjectURL(url));
+      setClips({});
+      setMicReady(false);
+      setRecording(false);
+      setAuthorized(false);
+      setConsentId(null);
+      setRecordingSessionId(null);
+      setAccessToken(null);
+      setStep("consent");
+    }
+  }
+
   async function continueFromConsent() {
     if (!authorized || consentBusy) return;
     if (cognitoConfigured) {
@@ -286,7 +307,7 @@ export default function App() {
           <span className="brand-mark"><Waves size={21} /></span>
           <span>voice<span className="brand-light">studio</span><small>PRO</small></span>
         </a>
-        <div className="topbar-right"><span className="secure"><ShieldCheck size={15} /> {cognitoConfigured ? "Authenticated session" : "Private local session"}</span>{accessToken && <button className="text-button" onClick={() => { void signOutUser().finally(() => { setAccessToken(null); setConsentId(null); setRecordingSessionId(null); }); }}>Sign out</button>}<span className="avatar">VS</span></div>
+        <div className="topbar-right"><span className="secure"><ShieldCheck size={15} /> {cognitoConfigured ? "Authenticated session" : "Private local session"}</span>{accessToken && <button className="text-button" onClick={() => { void handleSignOut(); }}>Sign out</button>}<span className="avatar">VS</span></div>
       </header>
 
       <main className="main-layout">
