@@ -59,16 +59,63 @@ def handler(event, context):
         route = event.get("routeKey", "")
         path_parameters = event.get("pathParameters") or {}
 
+        if method == "POST" and route == "POST /consent-records":
+            body = parse_body(event)
+            speaker_type = body.get("speakerType")
+            terms_version = body.get("termsVersion")
+            purposes = body.get("purposes")
+            allowed_purposes = {"recording_capture", "voice_profile_creation", "ai_video_generation", "third_party_provider_processing"}
+            if speaker_type not in {"own_voice", "explicitly_authorized_speaker"}:
+                return response(400, {"error": {"code": "INVALID_SPEAKER_TYPE", "message": "Speaker type is not supported."}})
+            if not isinstance(terms_version, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", terms_version):
+                return response(400, {"error": {"code": "INVALID_TERMS_VERSION", "message": "A valid terms version is required."}})
+            if not isinstance(purposes, list) or not purposes or len(purposes) != len(set(purposes)) or any(p not in allowed_purposes for p in purposes):
+                return response(400, {"error": {"code": "INVALID_PURPOSES", "message": "One or more supported consent purposes are required."}})
+            if body.get("authorizationConfirmed") is not True:
+                return response(403, {"error": {"code": "AUTHORIZATION_REQUIRED", "message": "Explicit authorization confirmation is required."}})
+            consent_id = str(uuid.uuid4())
+            created = now()
+            table.put_item(Item={
+                "pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}",
+                "entityType": "CONSENT_RECORD", "consentId": consent_id,
+                "schemaVersion": 1, "termsVersion": terms_version,
+                "speakerType": speaker_type, "purposes": purposes,
+                "state": "ACTIVE", "authorizationConfirmed": True,
+                "createdAt": created,
+            }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            return response(201, {"consentId": consent_id, "state": "ACTIVE", "schemaVersion": 1, "createdAt": created})
+
+        if method == "POST" and route == "POST /consent-records/{consentId}/revoke":
+            consent_id = path_parameters.get("consentId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", consent_id):
+                return response(400, {"error": {"code": "INVALID_CONSENT_REFERENCE", "message": "Consent reference is invalid."}})
+            consent = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}"}, ConsistentRead=True).get("Item")
+            if not consent:
+                return response(404, {"error": {"code": "CONSENT_NOT_FOUND", "message": "Consent record was not found."}})
+            revoked_at = now()
+            table.put_item(Item={
+                "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
+                "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
+                "revokedAt": revoked_at,
+            }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": revoked_at})
+
         if method == "POST" and route == "POST /recording-sessions":
             body = parse_body(event)
             consent_id = body.get("consentId")
             speaker_type = body.get("speakerType")
-            if not isinstance(consent_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", consent_id):
+            if not isinstance(consent_id, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", consent_id):
                 return response(400, {"error": {"code": "INVALID_CONSENT_REFERENCE", "message": "A valid consent reference is required."}})
             if speaker_type not in {"own_voice", "explicitly_authorized_speaker"}:
                 return response(400, {"error": {"code": "INVALID_SPEAKER_TYPE", "message": "Speaker type is not supported."}})
             if body.get("authorizationConfirmed") is not True:
                 return response(403, {"error": {"code": "AUTHORIZATION_REQUIRED", "message": "Explicit authorization confirmation is required."}})
+            consent = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}"}, ConsistentRead=True).get("Item")
+            revoked = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"}, ConsistentRead=True).get("Item")
+            if not consent or consent.get("speakerType") != speaker_type or "recording_capture" not in consent.get("purposes", []):
+                return response(403, {"error": {"code": "CONSENT_NOT_VALID", "message": "An active matching consent record for recording capture is required."}})
+            if revoked:
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             session_id = str(uuid.uuid4())
             created = now()
             table.put_item(
