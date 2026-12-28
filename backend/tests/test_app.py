@@ -69,5 +69,74 @@ class ConsentValidationTests(unittest.TestCase):
         self.assertEqual(json.loads(result["body"])["error"]["code"], "INVALID_PURPOSES")
 
 
+class ConsentEndpointTests(unittest.TestCase):
+    def event(self, route, body, path_parameters=None):
+        return {
+            "routeKey": route,
+            "pathParameters": path_parameters or {},
+            "requestContext": {
+                "http": {"method": "POST"},
+                "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
+            },
+            "body": json.dumps(body),
+        }
+
+    def test_create_consent_record_persists_user_scoped_versioned_record(self):
+        from unittest.mock import patch
+        with patch.object(app.table, "put_item") as put_item:
+            result = app.handler(self.event(
+                "POST /consent-records",
+                {
+                    "speakerType": "own_voice",
+                    "termsVersion": "voice-consent-1",
+                    "purposes": ["recording_capture"],
+                    "authorizationConfirmed": True,
+                },
+            ), None)
+        self.assertEqual(result["statusCode"], 201)
+        payload = json.loads(result["body"])
+        self.assertEqual(payload["state"], "ACTIVE")
+        self.assertEqual(payload["schemaVersion"], 1)
+        item = put_item.call_args.kwargs["Item"]
+        self.assertEqual(item["pk"], "USER#test-user")
+        self.assertEqual(item["purposes"], ["recording_capture"])
+
+    def test_session_creation_rejects_missing_consent_record(self):
+        from unittest.mock import patch
+        import uuid
+        consent_id = str(uuid.uuid4())
+        with patch.object(app.table, "get_item", return_value={}):
+            result = app.handler(self.event(
+                "POST /recording-sessions",
+                {
+                    "consentId": consent_id,
+                    "speakerType": "own_voice",
+                    "authorizationConfirmed": True,
+                },
+            ), None)
+        self.assertEqual(result["statusCode"], 403)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_NOT_VALID")
+
+    def test_session_creation_rejects_revoked_consent(self):
+        from unittest.mock import patch
+        import uuid
+        consent_id = str(uuid.uuid4())
+        consent = {"speakerType": "own_voice", "purposes": ["recording_capture"]}
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": consent},
+            {"Item": {"revokedAt": "2026-12-28T00:00:00+00:00"}},
+        ]):
+            result = app.handler(self.event(
+                "POST /recording-sessions",
+                {
+                    "consentId": consent_id,
+                    "speakerType": "own_voice",
+                    "authorizationConfirmed": True,
+                },
+            ), None)
+        self.assertEqual(result["statusCode"], 403)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
+
+
 if __name__ == "__main__":
     unittest.main()
