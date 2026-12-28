@@ -40,7 +40,10 @@ export class RecordingApiError extends Error {
 
 function apiUrl(baseUrl: string, path: string) {
   const base = baseUrl.trim().replace(/\/+$/, "");
-  if (!/^https:\/\/|^http:\/\/localhost(?::\d+)?$/i.test(base)) {
+  let parsed: URL;
+  try { parsed = new URL(base); } catch { throw new Error("Configure a valid HTTPS API URL (localhost is allowed for development)."); }
+  const localDevelopment = parsed.protocol === "http:" && parsed.hostname === "localhost";
+  if ((parsed.protocol !== "https:" && !localDevelopment) || parsed.username || parsed.password) {
     throw new Error("Configure a valid HTTPS API URL (localhost is allowed for development).");
   }
   return base + path;
@@ -89,7 +92,12 @@ export async function uploadAudioBlob(
     throw new Error("Audio must be between 1 byte and 200 MiB.");
   }
   const expectedParts = Math.ceil(blob.size / intent.partSizeBytes);
-  if (intent.parts.length !== expectedParts) throw new Error("Upload intent does not match the audio size.");
+  if (intent.partSizeBytes < 5 * 1024 * 1024 || intent.parts.length !== expectedParts) {
+    throw new Error("Upload intent does not match the audio size.");
+  }
+  if (intent.parts.some((part, index) => part.partNumber !== index + 1 || !part.url.startsWith("https://"))) {
+    throw new Error("Upload intent contains an invalid part sequence or URL.");
+  }
 
   const completedParts: Array<{ partNumber: number; etag: string }> = [];
   let uploadedBytes = 0;
