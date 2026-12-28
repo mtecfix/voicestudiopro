@@ -42,6 +42,41 @@ class RequestParsingTests(unittest.TestCase):
         self.assertEqual(json.loads(result["body"]), {"state": "CREATED"})
 
 
+class UploadedObjectValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.asset = {"expectedSizeBytes": 4096, "contentType": "audio/webm;codecs=opus"}
+
+    def head(self, **overrides):
+        value = {
+            "ContentLength": 4096,
+            "ContentType": "audio/webm",
+            "Metadata": {"session-id": "session-1", "asset-id": "asset-1"},
+        }
+        value.update(overrides)
+        return value
+
+    def test_accepts_matching_size_type_and_object_metadata(self):
+        self.assertIsNone(app.validate_uploaded_object(
+            self.head(), self.asset, "session-1", "asset-1"
+        ))
+
+    def test_rejects_size_mismatch(self):
+        self.assertEqual(app.validate_uploaded_object(
+            self.head(ContentLength=4095), self.asset, "session-1", "asset-1"
+        ), "MEDIA_SIZE_MISMATCH")
+
+    def test_rejects_content_type_mismatch(self):
+        self.assertEqual(app.validate_uploaded_object(
+            self.head(ContentType="audio/mpeg"), self.asset, "session-1", "asset-1"
+        ), "MEDIA_METADATA_MISMATCH")
+
+    def test_rejects_object_metadata_mismatch(self):
+        self.assertEqual(app.validate_uploaded_object(
+            self.head(Metadata={"session-id": "other", "asset-id": "asset-1"}),
+            self.asset, "session-1", "asset-1"
+        ), "MEDIA_METADATA_MISMATCH")
+
+
 class ConsentValidationTests(unittest.TestCase):
     def consent_event(self, purposes):
         return {
