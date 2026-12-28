@@ -406,7 +406,7 @@ export default function App() {
             </div>}
             <button className="secondary-button" onClick={exportSessionManifest}>Export session manifest <UploadCloud size={16} /></button>
             <button className="primary-button" onClick={() => { setPromptIndex(0); setStep("record"); }}>Back to recordings <ArrowLeft size={16} /></button>
-            <button className="text-button" onClick={() => { Object.values(clips).forEach(URL.revokeObjectURL); setClips({}); setAuthorized(false); setMicReady(false); streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; setStep("consent"); }}>Start a new session</button>
+            <button className="text-button" onClick={() => { Object.values(clips).forEach(URL.revokeObjectURL); setClips({}); setQualityMetrics({}); setAuthorized(false); setMicReady(false); streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; setStep("consent"); }}>Start a new session</button>
           </div>}
 
           <div className="workspace-foot"><span><ShieldCheck size={14} /> Consent-first capture</span><span>VoiceStudio Pro · Prototype 0.1</span></div>
