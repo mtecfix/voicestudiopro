@@ -189,6 +189,12 @@ Resources:
             ApiId: !Ref RecordingApi
             Path: /recording-sessions/{sessionId}/assets/{assetId}/complete
             Method: POST
+        CancelAssetUpload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RecordingApi
+            Path: /recording-sessions/{sessionId}/assets/{assetId}/cancel
+            Method: POST
 
 Outputs:
   ApiBaseUrl:
