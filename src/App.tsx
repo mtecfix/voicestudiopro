@@ -160,6 +160,8 @@ export default function App() {
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         const url = URL.createObjectURL(blob);
+        setUploadState("idle");
+        setUploadError("");
         setClips((current) => {
           const previous = current[promptIndex];
           if (previous) URL.revokeObjectURL(previous);
@@ -186,6 +188,8 @@ export default function App() {
   function removeClip() {
     if (!clipUrl) return;
     URL.revokeObjectURL(clipUrl);
+    setUploadState("idle");
+    setUploadError("");
     setClips((current) => {
       const next = { ...current };
       delete next[promptIndex];
@@ -209,8 +213,9 @@ export default function App() {
         speakerType: speakerOwnVoice ? "own_voice" : "explicitly_authorized_speaker",
         confirmed: authorized,
       },
-      storage: "browser_local_only",
-      uploadConfigured: false,\n      consentReference: consentId,\n      recordingSessionId,
+      storage: uploadState === "complete" ? "private_s3" : "browser_local_only",
+      uploadConfigured: cognitoConfigured && Boolean(recordingSessionId),
+      uploadState,\n      consentReference: consentId,\n      recordingSessionId,
       segments: prompts.map((prompt, index) => ({
         segmentNumber: index + 1,
         title: prompt.title,
