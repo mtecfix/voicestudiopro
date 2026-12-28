@@ -144,3 +144,11 @@ input[type="radio"],input[type="checkbox"] { accent-color:#25836a;width:16px;hei
 .auth-switch { display:flex;margin:15px auto 0; }
 .auth-message { color:#34775e;font-size:11px; }
 .auth-security { display:flex;align-items:center;justify-content:center;gap:7px;border-top:1px solid #edf0f3;margin-top:25px;padding-top:16px;color:#8a96a3;font-size:10px; }
+
+.upload-card { display:flex;flex-direction:column;gap:12px;text-align:left;padding:16px;margin:18px 0;border:1px solid #dfeae4;border-radius:9px;background:#f8fbf9; }
+.upload-card strong { color:#30465a;font-size:12px; }
+.upload-card p { margin:5px 0 0;font-size:10px; }
+.upload-card .secondary-button { align-self:flex-start; }
+.upload-track { height:6px;overflow:hidden;border-radius:8px;background:#e1e9e5; }
+.upload-track span { display:block;height:100%;border-radius:8px;background:#39836b;transition:width .2s ease; }
+.upload-caption { color:#748477;font-size:10px;font-variant-numeric:tabular-nums; }
