@@ -53,9 +53,10 @@ def handler(event, context):
     try:
         uid = user_id(event)
         method = event.get("requestContext", {}).get("http", {}).get("method", "")
-        path = event.get("rawPath", "")
+        route = event.get("routeKey", "")
+        path_parameters = event.get("pathParameters") or {}
 
-        if method == "POST" and path.endswith("/recording-sessions"):
+        if method == "POST" and route == "POST /v1/recording-sessions":
             body = parse_body(event)
             consent_id = body.get("consentId")
             speaker_type = body.get("speakerType")
@@ -79,9 +80,10 @@ def handler(event, context):
             )
             return response(201, {"sessionId": session_id, "state": "CREATED", "createdAt": created})
 
-        match = re.fullmatch(r"/v1/recording-sessions/([0-9a-fA-F-]{36})/assets", path)
-        if method == "POST" and match:
-            session_id = match.group(1)
+        if method == "POST" and route == "POST /v1/recording-sessions/{sessionId}/assets":
+            session_id = path_parameters.get("sessionId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id):
+                return response(400, {"error": {"code": "INVALID_SESSION_ID", "message": "Session reference is invalid."}})
             session = table.get_item(
                 Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
                 ConsistentRead=True,
@@ -139,9 +141,11 @@ def handler(event, context):
                 "expiresInSeconds": 600,
             })
 
-        complete_match = re.fullmatch(r"/v1/recording-sessions/([0-9a-fA-F-]{36})/assets/([0-9a-fA-F-]{36})/complete", path)
-        if method == "POST" and complete_match:
-            session_id, asset_id = complete_match.groups()
+        if method == "POST" and route == "POST /v1/recording-sessions/{sessionId}/assets/{assetId}/complete":
+            session_id = path_parameters.get("sessionId", "")
+            asset_id = path_parameters.get("assetId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id) or not re.fullmatch(r"[0-9a-fA-F-]{36}", asset_id):
+                return response(400, {"error": {"code": "INVALID_ASSET_REFERENCE", "message": "Asset reference is invalid."}})
             session = table.get_item(
                 Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
                 ConsistentRead=True,
