@@ -188,6 +188,11 @@ export default function App() {
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         const url = URL.createObjectURL(blob);
+        setQualityMetrics((current) => {
+          const next = { ...current };
+          delete next[promptIndex];
+          return next;
+        });
         void analyzeAudioBlob(blob).then((metrics) => {
           setQualityMetrics((current) => ({ ...current, [promptIndex]: metrics }));
         }).catch(() => {
