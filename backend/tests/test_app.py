@@ -121,7 +121,7 @@ class ConsentEndpointTests(unittest.TestCase):
         from unittest.mock import patch
         import uuid
         consent_id = str(uuid.uuid4())
-        consent = {"speakerType": "own_voice", "purposes": ["recording_capture"]}
+        consent = {"state": "ACTIVE", "speakerType": "own_voice", "purposes": ["recording_capture"]}
         with patch.object(app.table, "get_item", side_effect=[
             {"Item": consent},
             {"Item": {"revokedAt": "2026-12-28T00:00:00+00:00"}},
