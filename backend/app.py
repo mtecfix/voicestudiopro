@@ -115,7 +115,7 @@ def handler(event, context):
                 return response(403, {"error": {"code": "AUTHORIZATION_REQUIRED", "message": "Explicit authorization confirmation is required."}})
             consent = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}"}, ConsistentRead=True).get("Item")
             revoked = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"}, ConsistentRead=True).get("Item")
-            if not consent or consent.get("speakerType") != speaker_type or "recording_capture" not in consent.get("purposes", []):
+            if not consent or consent.get("state") != "ACTIVE" or consent.get("speakerType") != speaker_type or "recording_capture" not in consent.get("purposes", []):
                 return response(403, {"error": {"code": "CONSENT_NOT_VALID", "message": "An active matching consent record for recording capture is required."}})
             if revoked:
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
