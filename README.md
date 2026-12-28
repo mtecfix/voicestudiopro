@@ -1,48 +1,35 @@
 # VoiceStudio Pro
 
-A provider-neutral platform for guided voice capture, recording-quality assessment, reusable voice-profile management, and integration with AI video-generation services.
+A consent-first, provider-neutral voice capture and profile-management platform for AI video workflows.
 
-**Status:** product and architecture specification. This repository is a documentation baseline, not a deployed service or finished application.
+## Current implementation
 
-## Product intent
-VoiceStudio Pro guides a person through recording their own voice (or a voice they are explicitly authorized to use), evaluates the dataset, creates a reusable provider-backed voice profile, and makes that profile available to supported AI video workflows.
+The `feat/react-mvp-foundation` branch contains the first React + TypeScript browser prototype:
+- Explicit speaker authorization screen.
+- Microphone setup and permission handling.
+- Guided segment-based recording.
+- Local playback and retakes.
+- Session review and responsive styling.
 
-## MVP principles
-- React + TypeScript guided recording experience.
-- Explicit, versioned speaker authorization and provider-use disclosure.
-- Browser microphone calibration, segment capture and retakes.
-- Objective audio QA and dataset completeness feedback.
-- Private AWS media storage and profile lifecycle management.
-- Provider-neutral adapters for voice and video services.
-- Serverless-first AWS design; no always-on GPU in the MVP.
-- Auditable asynchronous processing, deletion and usage controls.
+## Run the prototype
 
-## Documentation
-- [Product overview](docs/PRODUCT_OVERVIEW.md)
-- [Market research](docs/MARKET_RESEARCH.md)
-- [System architecture](docs/SYSTEM_ARCHITECTURE.md)
-- [AWS operations](docs/AWS_OPERATIONS.md)
-- [Cost model](docs/COST_MODEL.md)
-- [Recording workflow](docs/RECORDING_WORKFLOW.md)
-- [Audio processing and QA](docs/AUDIO_PROCESSING.md)
-- [Voice profiles](docs/VOICE_PROFILES.md)
-- [Provider integrations](docs/PROVIDER_INTEGRATIONS.md)
-- [Video workflow](docs/VIDEO_SYNCHRONIZATION.md)
-- [API specification](docs/API_SPECIFICATION.md)
-- [Database schema](docs/DATABASE_SCHEMA.md)
-- [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
-- [Deployment guide](docs/DEPLOYMENT_GUIDE.md)
-- [Monitoring and recovery](docs/MONITORING_AND_RECOVERY.md)
-- [Development roadmap](docs/DEVELOPMENT_ROADMAP.md)
+Requirements: Node.js 20+.
 
-## Proposed stack
-React/TypeScript; S3 + CloudFront; Cognito; API Gateway HTTP API; Lambda; S3 private media storage; SQS; Step Functions; DynamoDB; EventBridge; CloudWatch; Secrets Manager. Use MediaConvert or on-demand Fargate for heavier media tasks. External voice/video providers are accessed only through backend adapters.
+```bash
+npm install
+npm run dev
+```
 
-## Safety boundary
-Only use a speaker's voice with informed authorization and in accordance with provider policies. Do not support non-consensual cloning, impersonation, deception, or bypassing provider identity checks.
+Open the Vite URL in a supported browser. Microphone capture requires HTTPS or localhost and explicit browser permission.
 
-## Public repository rule
-Never commit voice recordings, generated voice samples, transcripts, consent documents, identity documents, credentials, real AWS account identifiers, ARNs, bucket/table/queue names, production logs, or account-specific configuration. See [SECURITY.md](SECURITY.md).
+## Important limitations
 
-## Limitations
-Provider capabilities, pricing, API entitlements and data policies change. Verify them directly before implementation or procurement. No AWS resources or provider credentials are configured by this repository.
+This is a front-end prototype only. Recordings remain in browser memory as temporary object URLs. Authentication, durable persistence, AWS upload, server-side audio QA, voice-provider provisioning and video-provider integration are not yet implemented. Do not use this prototype for production or real customer voice datasets.
+
+## Product and architecture documentation
+
+See [docs/](docs/PRODUCT_OVERVIEW.md) for the product overview, market research, AWS/serverless architecture, cost model, recording workflow, audio QA, provider adapters, data model, security/privacy, deployment and roadmap.
+
+## Security
+
+Never commit voice recordings, transcripts, consent documents, credentials, actual AWS account identifiers, ARNs or production resource names. See [SECURITY.md](SECURITY.md).
