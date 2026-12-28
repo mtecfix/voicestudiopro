@@ -381,9 +381,9 @@ export default function App() {
           {step === "review" && <div className="panel review-panel">
             <div className="review-success"><div><Check size={27} /></div><span>CAPTURE SESSION COMPLETE</span></div>
             <h3>Your recordings are ready for review.</h3>
-            <p className="muted center">You captured {completed} of {prompts.length} guided segments. This prototype has not uploaded or processed the audio.</p>
+            <p className="muted center">You captured {completed} of {prompts.length} guided segments. Audio QA and provider processing have not run yet.</p>
             <div className="review-list">{prompts.map((prompt, index) => <div className="review-row" key={prompt.title}><div className="review-check">{clips[index] ? <Check size={15} /> : <MicOff size={15} />}</div><div className="review-meta"><strong>{prompt.title}</strong><span>{clips[index] ? "Captured locally" : "Not recorded"}</span></div>{clips[index] && <button className="text-button" onClick={() => { setPromptIndex(index); setStep("record"); }}>Review <ArrowRight size={14} /></button>}</div>)}</div>
-            <div className="notice-box"><UploadCloud size={19} /><div><strong>Next: secure upload and audio quality checks</strong><p>Backend upload, QA processing and provider provisioning are not connected yet.</p></div></div>
+            <div className="notice-box"><UploadCloud size={19} /><div><strong>Next: audio quality checks</strong><p>Audio QA processing and provider provisioning are not connected yet.</p></div></div>
             {cognitoConfigured && <div className="upload-card">
               <div><strong>Secure audio upload</strong><p className="muted">Upload captured segments to your private S3 bucket using short-lived multipart URLs.</p></div>
               {uploadState === "complete" ? <div className="clip-status"><CheckCircle2 size={17} /> Upload complete</div> : <button className="secondary-button" disabled={!recordingSessionId || completed === 0 || uploadState === "uploading"} onClick={() => { void uploadSessionAudio(); }}>{uploadState === "uploading" ? "Uploading…" : "Upload captured audio"} <UploadCloud size={16} /></button>}
