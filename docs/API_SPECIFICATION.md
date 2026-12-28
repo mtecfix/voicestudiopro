@@ -55,6 +55,27 @@ Never return stack traces, provider secrets, raw vendor payloads, private S3 key
 
 The SAM starter currently implements these authenticated routes. The HTTP API stage is `v1`; route paths below include the stage prefix in the public URL.
 
+### Create consent record
+
+`POST /v1/consent-records`
+
+```json
+{
+  "speakerType": "own_voice",
+  "termsVersion": "voice-consent-1",
+  "purposes": ["recording_capture"],
+  "authorizationConfirmed": true
+}
+```
+
+Returns a generated opaque `consentId`, schema version and creation time. Supported purposes are `recording_capture`, `voice_profile_creation`, `ai_video_generation` and `third_party_provider_processing`. Only explicitly selected purposes are recorded. The record is stored under the authenticated user's partition and is not overwritten.
+
+### Revoke consent record
+
+`POST /v1/consent-records/{consentId}/revoke`
+
+Creates a separate revocation item; the original record is retained. Repeated revocation requests return a conflict from the conditional write. Session creation checks the revocation item using a strongly consistent read.
+
 ### Create recording session
 
 `POST /v1/recording-sessions`
@@ -101,4 +122,4 @@ Returns `200` with asset state and actual byte size after S3 completion and a me
 
 ### Authorization and limitations
 
-API Gateway validates the Cognito JWT. The Lambda derives the owner from the verified JWT subject and checks that the session and asset belong to that subject. The consent reference is currently only stored as metadata; it is not checked against a consent ledger. Do not treat this API foundation as sufficient consent enforcement or use it for production voice cloning until versioned consent verification, purpose/provider scope, revocation and audit controls are implemented.
+API Gateway validates the Cognito JWT. The Lambda derives the owner from the verified JWT subject and checks that the session and asset belong to that subject. Session creation now requires an owned consent record whose speaker type matches and whose purposes include `recording_capture`; it also checks for a separately stored revocation item. Consent records carry a schema version, terms version, selected purpose list and explicit confirmation. This is an application-level record, not proof of identity, legal capacity, ownership, or provider authorization. The current API does not yet implement provider-specific terms, a legally reviewed consent artifact, a full audit-event stream, or automatic cancellation/deletion of existing assets after revocation. Do not treat it as a complete legal or production consent program.
