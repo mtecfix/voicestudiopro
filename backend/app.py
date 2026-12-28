@@ -52,6 +52,18 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def validate_uploaded_object(head, asset, session_id, asset_id):
+    actual_size = int(head.get("ContentLength", 0))
+    if actual_size < 1 or actual_size != asset["expectedSizeBytes"] or actual_size > MAX_BYTES:
+        return "MEDIA_SIZE_MISMATCH"
+    actual_type = str(head.get("ContentType", "")).split(";", 1)[0].strip().lower()
+    expected_type = str(asset.get("contentType", "")).split(";", 1)[0].strip().lower()
+    metadata = head.get("Metadata") or {}
+    if actual_type != expected_type or metadata.get("session-id") != session_id or metadata.get("asset-id") != asset_id:
+        return "MEDIA_METADATA_MISMATCH"
+    return None
+
+
 def handler(event, context):
     try:
         uid = user_id(event)
@@ -249,15 +261,17 @@ def handler(event, context):
             )
             head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
             actual_size = int(head.get("ContentLength", 0))
-            if actual_size < 1 or actual_size != asset["expectedSizeBytes"] or actual_size > MAX_BYTES:
-                s3.delete_object(Bucket=bucket, Key=asset["objectKey"])
+            validation_error = validate_uploaded_object(head, asset, session_id, asset_id)
+            if validation_error:
+                rejected_state = "REJECTED_SIZE" if validation_error == "MEDIA_SIZE_MISMATCH" else "REJECTED_METADATA"
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                     UpdateExpression="SET #state = :state, updatedAt = :updated",
                     ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":state": "REJECTED_SIZE", ":updated": now()},
+                    ExpressionAttributeValues={":state": rejected_state, ":updated": now()},
                 )
-                return response(400, {"error": {"code": "MEDIA_SIZE_MISMATCH", "message": "Uploaded media size does not match the declared size."}})
+                message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
+                return response(400, {"error": {"code": validation_error, "message": message}})
             updated = now()
             table.update_item(
                 Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
