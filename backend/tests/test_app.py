@@ -221,7 +221,7 @@ class ConsentEndpointTests(unittest.TestCase):
             "uploadId": "private-upload-id",
             "expiresIn": 123456,
         }
-        with patch.object(app.table, "get_item", return_value={"Item": session}), \\
+        with patch.object(app.table, "get_item", return_value={"Item": session}), \
              patch.object(app.table, "query", return_value={"Items": [asset]}) as query:
             result = app.handler(self.event(
                 "GET /recording-sessions/{sessionId}", {},
@@ -240,7 +240,7 @@ class ConsentEndpointTests(unittest.TestCase):
     def test_session_status_does_not_query_assets_for_unknown_session(self):
         from unittest.mock import patch
         import uuid
-        with patch.object(app.table, "get_item", return_value={}), \\
+        with patch.object(app.table, "get_item", return_value={}), \
              patch.object(app.table, "query") as query:
             result = app.handler(self.event(
                 "GET /recording-sessions/{sessionId}", {},
