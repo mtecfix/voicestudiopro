@@ -28,7 +28,7 @@ The same branch now includes an AWS SAM starter (`template.yaml`) with Cognito J
 
 ## Important limitations
 
-The React app now includes an optional Cognito sign-in/sign-up/verification flow when the Vite Cognito environment variables are configured. With Cognito and the API base URL configured, the authorization screen creates a user-scoped, versioned consent record for the recording_capture purpose before continuing. Local-only development remains available when Cognito is not configured. The review screen can now upload captured segments to the authenticated recording session through the multipart upload client and short-lived S3 presigned URLs. Upload is user-initiated; local-only mode remains available when Cognito is not configured. The app does not yet run audio QA or verify audio duration, content integrity beyond declared object size, or media safety. Consent records are application-level evidence and do not establish identity, legal capacity, ownership or provider-specific authorization. Media inspection, duration/checksum validation, quotas, asynchronous audio QA, full audit-event workflows, deletion, voice-provider provisioning and video-provider integration remain unimplemented. Do not use this as a production voice-data platform or upload real customer voice datasets yet.
+The React app now includes an optional Cognito sign-in/sign-up/verification flow when the Vite Cognito environment variables are configured. With Cognito and the API base URL configured, the authorization screen creates a user-scoped, versioned consent record for the recording_capture purpose before continuing. Local-only development remains available when Cognito is not configured. The review screen can now upload captured segments to the authenticated recording session through the multipart upload client and short-lived S3 presigned URLs. Upload is user-initiated; local-only mode remains available when Cognito is not configured. The app now runs first-pass browser-local audio signal checks after capture (duration, peak/RMS level, clipping estimate and quiet-span estimate) and shows advisory findings in session review. The checks do not upload audio or send it to a third-party service; they are not speech recognition, a trained voice-activity detector, media-safety inspection, or provider acceptance. Server-side media inspection, checksum validation, quotas, asynchronous QA, full audit-event workflows, deletion, voice-provider provisioning and video-provider integration remain unimplemented. Consent records are application-level evidence and do not establish identity, legal capacity, ownership or provider-specific authorization. Do not use this as a production voice-data platform or upload real customer voice datasets yet.
 
 ### Optional Cognito configuration
 
@@ -36,7 +36,7 @@ Copy .env.example to .env.local and set the deployment outputs for the Cognito u
 
 ## Product and architecture documentation
 
-See [docs/](docs/PRODUCT_OVERVIEW.md) for the product overview, market research, AWS/serverless architecture, cost model, recording workflow, audio QA, provider adapters, data model, security/privacy, deployment and roadmap.
+See [docs/](docs/PRODUCT_OVERVIEW.md) for the product overview, market research, AWS/serverless architecture, cost model, recording workflow, [browser audio quality checks](docs/AUDIO_QUALITY_CHECKS.md), provider adapters, data model, security/privacy, deployment and roadmap.
 
 ## Security
 
