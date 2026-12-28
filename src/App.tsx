@@ -231,7 +231,7 @@ export default function App() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice("Session manifest exported. Audio files remain in this browser session.");
+    setNotice(uploadState === "complete" ? "Session manifest exported. Audio segments are stored in private S3." : "Session manifest exported. Audio files remain in this browser session.");
   }
 
   async function uploadSessionAudio() {
