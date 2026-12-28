@@ -139,6 +139,59 @@ def handler(event, context):
                 "expiresInSeconds": 600,
             })
 
+        complete_match = re.fullmatch(r"/v1/recording-sessions/([0-9a-fA-F-]{36})/assets/([0-9a-fA-F-]{36})/complete", path)
+        if method == "POST" and complete_match:
+            session_id, asset_id = complete_match.groups()
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            asset = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if not session or not asset or asset.get("sessionId") != session_id:
+                return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            if asset.get("state") != "UPLOAD_PENDING":
+                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is no longer pending."}})
+            body = parse_body(event)
+            supplied_parts = body.get("parts")
+            if not isinstance(supplied_parts, list) or len(supplied_parts) != asset["partCount"]:
+                return response(400, {"error": {"code": "INVALID_PART_LIST", "message": "The completed part list does not match the upload intent."}})
+            normalized = []
+            for expected, part in enumerate(supplied_parts, start=1):
+                if not isinstance(part, dict) or part.get("partNumber") != expected:
+                    return response(400, {"error": {"code": "INVALID_PART_LIST", "message": "Upload parts must be sequential."}})
+                etag = part.get("etag")
+                if not isinstance(etag, str) or not re.fullmatch(r'"[0-9a-fA-F-]{16,80}"', etag):
+                    return response(400, {"error": {"code": "INVALID_ETAG", "message": "An upload part ETag is missing or invalid."}})
+                normalized.append({"PartNumber": expected, "ETag": etag})
+            s3.complete_multipart_upload(
+                Bucket=bucket, Key=asset["objectKey"],
+                UploadId=asset["uploadId"],
+                MultipartUpload={"Parts": normalized},
+            )
+            head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
+            actual_size = int(head.get("ContentLength", 0))
+            if actual_size < 1 or actual_size > asset["expectedSizeBytes"] or actual_size > MAX_BYTES:
+                s3.delete_object(Bucket=bucket, Key=asset["objectKey"])
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": "REJECTED_SIZE", ":updated": now()},
+                )
+                return response(400, {"error": {"code": "MEDIA_SIZE_MISMATCH", "message": "Uploaded media size does not match the declared size."}})
+            updated = now()
+            table.update_item(
+                Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                UpdateExpression="SET #state = :state, actualSizeBytes = :size, updatedAt = :updated",
+                ConditionExpression="#state = :pending",
+                ExpressionAttributeNames={"#state": "state"},
+                ExpressionAttributeValues={":state": "UPLOADED", ":pending": "UPLOAD_PENDING", ":size": actual_size, ":updated": updated},
+            )
+            return response(200, {"assetId": asset_id, "state": "UPLOADED", "sizeBytes": actual_size})
+
         return response(404, {"error": {"code": "NOT_FOUND", "message": "Route was not found."}})
     except PermissionError:
         return response(401, {"error": {"code": "UNAUTHENTICATED", "message": "A valid authenticated user is required."}})
