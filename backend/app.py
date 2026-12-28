@@ -92,6 +92,9 @@ def handler(event, context):
             consent = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}"}, ConsistentRead=True).get("Item")
             if not consent:
                 return response(404, {"error": {"code": "CONSENT_NOT_FOUND", "message": "Consent record was not found."}})
+            existing_revocation = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"}, ConsistentRead=True).get("Item")
+            if existing_revocation:
+                return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": existing_revocation["revokedAt"]})
             revoked_at = now()
             table.put_item(Item={
                 "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
