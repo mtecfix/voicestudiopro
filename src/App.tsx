@@ -50,6 +50,7 @@ export default function App() {
   const [promptIndex, setPromptIndex] = useState(0);
   const [clips, setClips] = useState<Record<number, string>>({});
   const [notice, setNotice] = useState("Your recordings stay in this browser prototype. No upload is configured.");
+  const [sessionStartedAt] = useState(() => new Date().toISOString());
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
@@ -147,6 +148,36 @@ export default function App() {
     void audioRef.current.play();
   }
 
+  function exportSessionManifest() {
+    const manifest = {
+      schemaVersion: "1.0",
+      product: "VoiceStudio Pro",
+      sessionStartedAt,
+      exportedAt: new Date().toISOString(),
+      authorization: {
+        speakerType: speakerOwnVoice ? "own_voice" : "explicitly_authorized_speaker",
+        confirmed: authorized,
+      },
+      storage: "browser_local_only",
+      uploadConfigured: false,
+      segments: prompts.map((prompt, index) => ({
+        segmentNumber: index + 1,
+        title: prompt.title,
+        captured: Boolean(clips[index]),
+      })),
+    };
+    const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "voicestudio-session-manifest.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice("Session manifest exported. Audio files remain in this browser session.");
+  }
+
   function nextPrompt() {
     if (promptIndex < prompts.length - 1) setPromptIndex((value) => value + 1);
     else setStep("review");
@@ -232,6 +263,7 @@ export default function App() {
             <p className="muted center">You captured {completed} of {prompts.length} guided segments. This prototype has not uploaded or processed the audio.</p>
             <div className="review-list">{prompts.map((prompt, index) => <div className="review-row" key={prompt.title}><div className="review-check">{clips[index] ? <Check size={15} /> : <MicOff size={15} />}</div><div className="review-meta"><strong>{prompt.title}</strong><span>{clips[index] ? "Captured locally" : "Not recorded"}</span></div>{clips[index] && <button className="text-button" onClick={() => { setPromptIndex(index); setStep("record"); }}>Review <ArrowRight size={14} /></button>}</div>)}</div>
             <div className="notice-box"><UploadCloud size={19} /><div><strong>Next: secure upload and audio quality checks</strong><p>Backend upload, QA processing and provider provisioning are not connected yet.</p></div></div>
+            <button className="secondary-button" onClick={exportSessionManifest}>Export session manifest <UploadCloud size={16} /></button>
             <button className="primary-button" onClick={() => { setPromptIndex(0); setStep("record"); }}>Back to recordings <ArrowLeft size={16} /></button>
             <button className="text-button" onClick={() => { Object.values(clips).forEach(URL.revokeObjectURL); setClips({}); setAuthorized(false); setMicReady(false); streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; setStep("consent"); }}>Start a new session</button>
           </div>}
