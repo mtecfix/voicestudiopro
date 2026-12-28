@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import AuthScreen from "./components/AuthScreen";
+import { cognitoConfigured, restoreAccessToken, signOutUser } from "./lib/cognito";
+import { createConsentRecord } from "./lib/recordingApi";
 import {
   ArrowLeft, ArrowRight, AudioLines, Check, CheckCircle2, CircleHelp,
   Headphones, Mic, MicOff, Pause, Play, ShieldCheck, Sparkles, Trash2,
@@ -41,6 +44,10 @@ function formatTime(seconds: number) {
 
 export default function App() {
   const [step, setStep] = useState<Step>("consent");
+  const [authReady, setAuthReady] = useState(!cognitoConfigured);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [consentId, setConsentId] = useState<string | null>(null);
+  const [consentBusy, setConsentBusy] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [speakerOwnVoice, setSpeakerOwnVoice] = useState(true);
   const [micReady, setMicReady] = useState(false);
@@ -57,6 +64,44 @@ export default function App() {
   const timerRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const clipUrl = clips[promptIndex];
+
+  useEffect(() => {
+    let active = true;
+    if (!cognitoConfigured) return;
+    restoreAccessToken().then((token) => {
+      if (!active) return;
+      setAccessToken(token);
+      setAuthReady(true);
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function continueFromConsent() {
+    if (!authorized || consentBusy) return;
+    if (cognitoConfigured) {
+      if (!accessToken || !import.meta.env.VITE_API_BASE_URL) {
+        setMicError("Authentication or API configuration is incomplete. Check the deployed environment settings.");
+        return;
+      }
+      setConsentBusy(true);
+      setMicError("");
+      try {
+        const record = await createConsentRecord(import.meta.env.VITE_API_BASE_URL, accessToken, {
+          speakerType: speakerOwnVoice ? "own_voice" : "explicitly_authorized_speaker",
+          termsVersion: "voice-consent-1",
+          purposes: ["recording_capture"],
+          authorizationConfirmed: true,
+        });
+        setConsentId(record.consentId);
+      } catch (error) {
+        setMicError(error instanceof Error ? error.message : "Consent could not be saved.");
+        setConsentBusy(false);
+        return;
+      }
+      setConsentBusy(false);
+    }
+    setStep("setup");
+  }
 
   const steps = useMemo(
     () => [
@@ -159,7 +204,7 @@ export default function App() {
         confirmed: authorized,
       },
       storage: "browser_local_only",
-      uploadConfigured: false,
+      uploadConfigured: false,\n      consentReference: consentId,
       segments: prompts.map((prompt, index) => ({
         segmentNumber: index + 1,
         title: prompt.title,
@@ -185,6 +230,9 @@ export default function App() {
 
   const completed = Object.keys(clips).length;
 
+  if (!authReady) return <div className="auth-screen"><div className="auth-card">Restoring secure session…</div></div>;
+  if (cognitoConfigured && !accessToken) return <AuthScreen onAuthenticated={(token) => setAccessToken(token)} />;
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -192,7 +240,7 @@ export default function App() {
           <span className="brand-mark"><Waves size={21} /></span>
           <span>voice<span className="brand-light">studio</span><small>PRO</small></span>
         </a>
-        <div className="topbar-right"><span className="secure"><ShieldCheck size={15} /> Private session</span><span className="avatar">VS</span></div>
+        <div className="topbar-right"><span className="secure"><ShieldCheck size={15} /> {cognitoConfigured ? "Authenticated session" : "Private local session"}</span>{accessToken && <button className="text-button" onClick={() => { void signOutUser().finally(() => { setAccessToken(null); setConsentId(null); }); }}>Sign out</button>}<span className="avatar">VS</span></div>
       </header>
 
       <main className="main-layout">
@@ -223,11 +271,11 @@ export default function App() {
             <div className="panel-icon"><ShieldCheck size={23} /></div>
             <h3>Your voice. Your authorization.</h3>
             <p className="muted">Voice recordings can be used to create a synthetic representation of a person's voice. Please review the authorization below before continuing.</p>
-            <div className="notice-box"><ShieldCheck size={18} /><div><strong>Consent is separate from microphone permission.</strong><p>This prototype records only in your browser. It does not upload audio to a server or create a voice model.</p></div></div>
+            <div className="notice-box"><ShieldCheck size={18} /><div><strong>Consent is separate from microphone permission.</strong><p>{cognitoConfigured ? "Your authorization record is saved to your authenticated account. Audio remains local until upload is explicitly connected." : "This prototype records only in your browser. It does not upload audio to a server or create a voice model."}</p></div></div>
             <label className="choice-row"><input type="radio" checked={speakerOwnVoice} onChange={() => setSpeakerOwnVoice(true)} /> I am recording my own voice.</label>
             <label className="choice-row"><input type="radio" checked={!speakerOwnVoice} onChange={() => setSpeakerOwnVoice(false)} /> I have explicit authorization from the speaker.</label>
             <label className="check-row"><input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} /><span>I confirm I have the right and explicit authorization to record this voice and use it for the disclosed synthetic voice and AI video workflow. I understand provider-specific verification and consent requirements may also apply.</span></label>
-            <button className="primary-button" disabled={!authorized} onClick={() => setStep("setup")}>Continue to microphone setup <ArrowRight size={17} /></button>
+            {micError && <div className="error-message" role="alert">{micError}</div>}<button className="primary-button" disabled={!authorized || consentBusy} onClick={() => { void continueFromConsent(); }}>{consentBusy ? "Saving authorization…" : "Continue to microphone setup"} <ArrowRight size={17} /></button>
             <p className="fine-print"><CircleHelp size={14} /> This prototype does not constitute legal advice or provider approval.</p>
           </div>}
 
