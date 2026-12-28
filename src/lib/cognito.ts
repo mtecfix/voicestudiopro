@@ -5,7 +5,7 @@ import {
   signIn,
   signOut,
   signUp,
-} from "@aws-amplify/auth";
+} from "aws-amplify/auth";
 import { Amplify } from "aws-amplify";
 
 const region = import.meta.env.VITE_AWS_REGION;
