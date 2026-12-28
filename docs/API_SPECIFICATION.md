@@ -118,7 +118,7 @@ Upload each part to its corresponding URL using HTTP PUT. Capture each response'
 }
 ```
 
-Returns `200` with asset state and actual byte size after S3 completion and a metadata size check. This endpoint expects the complete ordered part list.
+Returns `200` with asset state and actual byte size after S3 completion. The backend verifies the actual byte size, normalized content type, and S3 object metadata (`session-id` and `asset-id`) against the upload intent. A size mismatch is marked `REJECTED_SIZE`; a content-type or object-metadata mismatch is marked `REJECTED_METADATA`. Rejected objects remain private in S3 and require an explicit retention/deletion workflow; this endpoint does not claim to sanitize or decode the media. This endpoint expects the complete ordered part list.
 
 ### Authorization and limitations
 
