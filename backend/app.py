@@ -143,6 +143,12 @@ def handler(event, context):
             ).get("Item")
             if not session:
                 return response(404, {"error": {"code": "SESSION_NOT_FOUND", "message": "Recording session was not found."}})
+            revoked = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if revoked:
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             body = parse_body(event)
             content_type = body.get("contentType")
             expected_size = body.get("expectedSizeBytes")
@@ -209,6 +215,19 @@ def handler(event, context):
             ).get("Item")
             if not session or not asset or asset.get("sessionId") != session_id:
                 return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            revoked = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if revoked:
+                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":updated": now()},
+                )
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             if asset.get("state") != "UPLOAD_PENDING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is no longer pending."}})
             body = parse_body(event)
