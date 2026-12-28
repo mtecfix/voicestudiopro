@@ -59,7 +59,7 @@ def handler(event, context):
         route = event.get("routeKey", "")
         path_parameters = event.get("pathParameters") or {}
 
-        if method == "POST" and route == "POST /v1/recording-sessions":
+        if method == "POST" and route == "POST /recording-sessions":
             body = parse_body(event)
             consent_id = body.get("consentId")
             speaker_type = body.get("speakerType")
@@ -83,7 +83,7 @@ def handler(event, context):
             )
             return response(201, {"sessionId": session_id, "state": "CREATED", "createdAt": created})
 
-        if method == "POST" and route == "POST /v1/recording-sessions/{sessionId}/assets":
+        if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets":
             session_id = path_parameters.get("sessionId", "")
             if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id):
                 return response(400, {"error": {"code": "INVALID_SESSION_ID", "message": "Session reference is invalid."}})
@@ -144,7 +144,7 @@ def handler(event, context):
                 "expiresInSeconds": 600,
             })
 
-        if method == "POST" and route == "POST /v1/recording-sessions/{sessionId}/assets/{assetId}/complete":
+        if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets/{assetId}/complete":
             session_id = path_parameters.get("sessionId", "")
             asset_id = path_parameters.get("assetId", "")
             if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id) or not re.fullmatch(r"[0-9a-fA-F-]{36}", asset_id):
