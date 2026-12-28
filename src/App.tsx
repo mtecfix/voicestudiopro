@@ -82,7 +82,7 @@ export default function App() {
     } finally {
       if (timerRef.current) window.clearInterval(timerRef.current);
       timerRef.current = null;
-      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      if (recorderRef.current?.state === "recording") { recorderRef.current.onstop = null; recorderRef.current.stop(); }
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
       Object.values(clips).forEach((url) => URL.revokeObjectURL(url));
