@@ -42,5 +42,32 @@ class RequestParsingTests(unittest.TestCase):
         self.assertEqual(json.loads(result["body"]), {"state": "CREATED"})
 
 
+class ConsentValidationTests(unittest.TestCase):
+    def consent_event(self, purposes):
+        return {
+            "routeKey": "POST /consent-records",
+            "requestContext": {
+                "http": {"method": "POST"},
+                "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
+            },
+            "body": json.dumps({
+                "speakerType": "own_voice",
+                "termsVersion": "voice-consent-1",
+                "purposes": purposes,
+                "authorizationConfirmed": True,
+            }),
+        }
+
+    def test_consent_record_rejects_unknown_purpose(self):
+        result = app.handler(self.consent_event(["record_everything"]), None)
+        self.assertEqual(result["statusCode"], 400)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "INVALID_PURPOSES")
+
+    def test_consent_record_rejects_non_string_purpose(self):
+        result = app.handler(self.consent_event([{}]), None)
+        self.assertEqual(result["statusCode"], 400)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "INVALID_PURPOSES")
+
+
 if __name__ == "__main__":
     unittest.main()
