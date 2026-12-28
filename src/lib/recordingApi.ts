@@ -50,7 +50,7 @@ async function request<T>(baseUrl: string, accessToken: string, path: string, bo
   if (!accessToken) throw new Error("A signed-in access token is required.");
   const result = await fetch(apiUrl(baseUrl, path), {
     method: "POST",
-    headers: { authorization: \`Bearer ${accessToken}\`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   const payload = await result.json().catch(() => ({}));
@@ -76,7 +76,7 @@ export function createUploadIntent(
   input: { contentType: string; expectedSizeBytes: number; segmentId: string },
 ) {
   return request<UploadIntent>(
-    baseUrl, accessToken, \`/recording-sessions/${encodeURIComponent(sessionId)}/assets\`, input,
+    baseUrl, accessToken, `/recording-sessions/${encodeURIComponent(sessionId)}/assets`, input,
   );
 }
 
@@ -101,7 +101,7 @@ export async function uploadAudioBlob(
       body: chunk,
       headers: blob.type ? { "content-type": blob.type } : undefined,
     });
-    if (!result.ok) throw new Error(\`S3 upload failed for part ${part.partNumber}.\`);
+    if (!result.ok) throw new Error(`S3 upload failed for part ${part.partNumber}.`);
     const etag = result.headers.get("ETag");
     if (!etag) throw new Error("S3 did not expose the ETag response header.");
     completedParts.push({ partNumber: part.partNumber, etag });
@@ -120,7 +120,7 @@ export function completeAudioUpload(
 ) {
   return request<CompletedAsset>(
     baseUrl, accessToken,
-    \`/recording-sessions/${encodeURIComponent(sessionId)}/assets/${encodeURIComponent(assetId)}/complete\`,
+    `/recording-sessions/${encodeURIComponent(sessionId)}/assets/${encodeURIComponent(assetId)}/complete`,
     { parts },
   );
 }
