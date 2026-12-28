@@ -22,7 +22,7 @@ Resources:
   VoiceUserPool:
     Type: AWS::Cognito::UserPool
     Properties:
-      UserPoolName: !Sub '\${AWS::StackName}-users'
+      UserPoolName: !Sub '${AWS::StackName}-users'
       AdminCreateUserConfig:
         AllowAdminCreateUserOnly: false
       AutoVerifiedAttributes:
@@ -77,7 +77,7 @@ Resources:
           CognitoJwt:
             IdentitySource: "$request.header.Authorization"
             JwtConfiguration:
-              issuer: !Sub 'https://cognito-idp.\${AWS::Region}.amazonaws.com/\${VoiceUserPool}'
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${VoiceUserPool}'
               audience:
                 - !Ref VoiceUserPoolClient
         DefaultAuthorizer: CognitoJwt
@@ -148,10 +148,10 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
-                - s3:CreateMultipartUpload
                 - s3:AbortMultipartUpload
                 - s3:PutObject
-              Resource: !Sub '\${MediaBucket.Arn}/raw/*'
+                - s3:DeleteObject
+              Resource: !Sub '${MediaBucket.Arn}/raw/*'
       Events:
         CreateRecordingSession:
           Type: HttpApi
@@ -175,7 +175,7 @@ Resources:
 Outputs:
   ApiBaseUrl:
     Description: Authenticated HTTP API base URL.
-    Value: !Sub 'https://\${RecordingApi}.execute-api.\${AWS::Region}.amazonaws.com/v1'
+    Value: !Sub 'https://${RecordingApi}.execute-api.${AWS::Region}.amazonaws.com/v1'
   UserPoolId:
     Value: !Ref VoiceUserPool
   UserPoolClientId:
