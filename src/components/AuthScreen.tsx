@@ -6,7 +6,7 @@ import {
   registerWithEmail,
   signInWithEmail,
 } from "../lib/cognito";
-import { fetchAuthSession } from "@aws-amplify/auth";
+import { fetchAuthSession } from "aws-amplify/auth";
 
 type Props = { onAuthenticated: (token: string) => void };
 
