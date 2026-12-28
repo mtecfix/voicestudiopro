@@ -129,3 +129,14 @@ Returns `200` with asset state and actual byte size after S3 completion. The bac
 ### Authorization and limitations
 
 API Gateway validates the Cognito JWT. The Lambda derives the owner from the verified JWT subject and checks that the session and asset belong to that subject. Session creation now requires an owned active consent record whose speaker type matches and whose purposes include `recording_capture`; it also checks for a separately stored revocation item. Upload-intent creation and multipart completion also check revocation; completion aborts a pending multipart upload when consent has been revoked. Consent records carry a schema version, terms version, selected purpose list and explicit confirmation. This is an application-level record, not proof of identity, legal capacity, ownership, or provider authorization. The current API does not yet implement provider-specific terms, a legally reviewed consent artifact, a full audit-event stream, or automatic deletion of already uploaded assets after revocation. Do not treat it as a complete legal or production consent program.
+
+
+### Cancel pending multipart upload
+
+`POST /v1/recording-sessions/{sessionId}/assets/{assetId}/cancel`
+
+Cancels only an upload whose asset state is `UPLOAD_PENDING`. The backend verifies that the session and asset are in the caller's authenticated DynamoDB partition and that the asset belongs to the requested session. It conditionally moves the asset to `CANCELING` before calling S3 `AbortMultipartUpload`, then records the terminal `CANCELED` state. A retry while the asset is `CANCELING` resumes the abort; a repeated request after `CANCELED` returns the same successful state. The API response contains only the asset ID and state.
+
+Requests for uploaded, rejected, completing, or otherwise non-pending assets return `409 UPLOAD_NOT_PENDING`; completed objects are not deleted by this route. Cancellation and completion both claim the asset with conditional DynamoDB state transitions (`UPLOAD_PENDING` to `CANCELING` or `COMPLETING`) before performing the S3 operation, so only one operation can claim a pending upload. S3 `NoSuchUpload` during a cancellation retry is treated as an already-aborted upload.
+
+The completion operation currently has no automatic recovery for a Lambda failure after it claims `COMPLETING`; such an asset remains non-cancelable and requires a future reconciliation workflow. The route does not delete completed S3 object versions, change consent records, or replace the bucket's one-day incomplete-multipart lifecycle rule.
