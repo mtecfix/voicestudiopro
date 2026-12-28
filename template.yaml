@@ -153,6 +153,18 @@ Resources:
                 - s3:DeleteObject
               Resource: !Sub '${MediaBucket.Arn}/raw/*'
       Events:
+        CreateConsentRecord:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RecordingApi
+            Path: /consent-records
+            Method: POST
+        RevokeConsentRecord:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RecordingApi
+            Path: /consent-records/{consentId}/revoke
+            Method: POST
         CreateRecordingSession:
           Type: HttpApi
           Properties:
