@@ -1,0 +1,126 @@
+export type SpeakerType = "own_voice" | "explicitly_authorized_speaker";
+
+export interface CreateSessionInput {
+  consentId: string;
+  speakerType: SpeakerType;
+  authorizationConfirmed: true;
+}
+
+export interface RecordingSession {
+  sessionId: string;
+  state: "CREATED";
+  createdAt: string;
+}
+
+export interface UploadPart {
+  partNumber: number;
+  url: string;
+}
+
+export interface UploadIntent {
+  assetId: string;
+  uploadId: string;
+  partSizeBytes: number;
+  parts: UploadPart[];
+  expiresInSeconds: number;
+}
+
+export interface CompletedAsset {
+  assetId: string;
+  state: "UPLOADED";
+  sizeBytes: number;
+}
+
+export class RecordingApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+    this.name = "RecordingApiError";
+  }
+}
+
+function apiUrl(baseUrl: string, path: string) {
+  const base = baseUrl.trim().replace(/\/+$/, "");
+  if (!/^https:\/\/|^http:\/\/localhost(?::\d+)?$/i.test(base)) {
+    throw new Error("Configure a valid HTTPS API URL (localhost is allowed for development).");
+  }
+  return base + path;
+}
+
+async function request<T>(baseUrl: string, accessToken: string, path: string, body: unknown): Promise<T> {
+  if (!accessToken) throw new Error("A signed-in access token is required.");
+  const result = await fetch(apiUrl(baseUrl, path), {
+    method: "POST",
+    headers: { authorization: \`Bearer ${accessToken}\`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const payload = await result.json().catch(() => ({}));
+  if (!result.ok) {
+    const error = payload?.error;
+    throw new RecordingApiError(
+      typeof error?.message === "string" ? error.message : "Recording API request failed.",
+      result.status,
+      typeof error?.code === "string" ? error.code : undefined,
+    );
+  }
+  return payload as T;
+}
+
+export function createRecordingSession(baseUrl: string, accessToken: string, input: CreateSessionInput) {
+  return request<RecordingSession>(baseUrl, accessToken, "/recording-sessions", input);
+}
+
+export function createUploadIntent(
+  baseUrl: string,
+  accessToken: string,
+  sessionId: string,
+  input: { contentType: string; expectedSizeBytes: number; segmentId: string },
+) {
+  return request<UploadIntent>(
+    baseUrl, accessToken, \`/recording-sessions/${encodeURIComponent(sessionId)}/assets\`, input,
+  );
+}
+
+export async function uploadAudioBlob(
+  intent: UploadIntent,
+  blob: Blob,
+  onProgress?: (uploadedBytes: number, totalBytes: number) => void,
+) {
+  if (!blob.size || blob.size > 200 * 1024 * 1024) {
+    throw new Error("Audio must be between 1 byte and 200 MiB.");
+  }
+  const expectedParts = Math.ceil(blob.size / intent.partSizeBytes);
+  if (intent.parts.length !== expectedParts) throw new Error("Upload intent does not match the audio size.");
+
+  const completedParts: Array<{ partNumber: number; etag: string }> = [];
+  let uploadedBytes = 0;
+  for (const part of intent.parts) {
+    const start = (part.partNumber - 1) * intent.partSizeBytes;
+    const chunk = blob.slice(start, Math.min(start + intent.partSizeBytes, blob.size));
+    const result = await fetch(part.url, {
+      method: "PUT",
+      body: chunk,
+      headers: blob.type ? { "content-type": blob.type } : undefined,
+    });
+    if (!result.ok) throw new Error(\`S3 upload failed for part ${part.partNumber}.\`);
+    const etag = result.headers.get("ETag");
+    if (!etag) throw new Error("S3 did not expose the ETag response header.");
+    completedParts.push({ partNumber: part.partNumber, etag });
+    uploadedBytes += chunk.size;
+    onProgress?.(uploadedBytes, blob.size);
+  }
+  return completedParts;
+}
+
+export function completeAudioUpload(
+  baseUrl: string,
+  accessToken: string,
+  sessionId: string,
+  assetId: string,
+  parts: Array<{ partNumber: number; etag: string }>,
+) {
+  return request<CompletedAsset>(
+    baseUrl, accessToken,
+    \`/recording-sessions/${encodeURIComponent(sessionId)}/assets/${encodeURIComponent(assetId)}/complete\`,
+    { parts },
+  );
+}
