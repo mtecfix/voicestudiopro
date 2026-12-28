@@ -55,6 +55,12 @@ Never return stack traces, provider secrets, raw vendor payloads, private S3 key
 
 The SAM starter currently implements these authenticated routes. The HTTP API stage is `v1`; route paths below include the stage prefix in the public URL.
 
+### Read recording session status
+
+`GET /v1/recording-sessions/{sessionId}`
+
+Returns the authenticated caller's session state and a list of its assets, including asset and segment IDs, lifecycle state, media type, declared/actual byte sizes and timestamps. Asset records are queried within the caller's DynamoDB partition and filtered by the requested session. The response deliberately omits S3 object keys, multipart upload IDs, presigned URLs, consent references and other internal storage details. Unknown or non-owned sessions return `404 SESSION_NOT_FOUND`. Asset listing follows DynamoDB pagination.
+
 ### Create consent record
 
 `POST /v1/consent-records`
