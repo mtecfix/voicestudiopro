@@ -1,5 +1,31 @@
 export type SpeakerType = "own_voice" | "explicitly_authorized_speaker";
 
+export type ConsentPurpose =
+  | "recording_capture"
+  | "voice_profile_creation"
+  | "ai_video_generation"
+  | "third_party_provider_processing";
+
+export interface CreateConsentRecordInput {
+  speakerType: SpeakerType;
+  termsVersion: string;
+  purposes: ConsentPurpose[];
+  authorizationConfirmed: true;
+}
+
+export interface ConsentRecord {
+  consentId: string;
+  state: "ACTIVE";
+  schemaVersion: 1;
+  createdAt: string;
+}
+
+export interface ConsentRevocation {
+  consentId: string;
+  state: "REVOKED";
+  revokedAt: string;
+}
+
 export interface CreateSessionInput {
   consentId: string;
   speakerType: SpeakerType;
@@ -66,6 +92,16 @@ async function request<T>(baseUrl: string, accessToken: string, path: string, bo
     );
   }
   return payload as T;
+}
+
+export function createConsentRecord(baseUrl: string, accessToken: string, input: CreateConsentRecordInput) {
+  return request<ConsentRecord>(baseUrl, accessToken, "/consent-records", input);
+}
+
+export function revokeConsentRecord(baseUrl: string, accessToken: string, consentId: string) {
+  return request<ConsentRevocation>(
+    baseUrl, accessToken, "/consent-records/" + encodeURIComponent(consentId) + "/revoke", {},
+  );
 }
 
 export function createRecordingSession(baseUrl: string, accessToken: string, input: CreateSessionInput) {
