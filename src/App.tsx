@@ -49,7 +49,6 @@ export default function App() {
   const [elapsed, setElapsed] = useState(0);
   const [promptIndex, setPromptIndex] = useState(0);
   const [clips, setClips] = useState<Record<number, string>>({});
-  const [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState("Your recordings stay in this browser prototype. No upload is configured.");
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -72,7 +71,7 @@ export default function App() {
     if (timerRef.current) window.clearInterval(timerRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     Object.values(clips).forEach((url) => URL.revokeObjectURL(url));
-  }, [clips]);
+  }, []);
 
   async function enableMicrophone() {
     setMicError("");
@@ -140,14 +139,12 @@ export default function App() {
       delete next[promptIndex];
       return next;
     });
-    setPlaying(false);
   }
 
   function playClip() {
     if (!clipUrl || !audioRef.current) return;
     audioRef.current.src = clipUrl;
     void audioRef.current.play();
-    setPlaying(true);
   }
 
   function nextPrompt() {
@@ -226,7 +223,7 @@ export default function App() {
             </div>
             {clipUrl && <div className="clip-review"><div className="clip-status"><CheckCircle2 size={17} /> Recording captured</div><div className="clip-actions"><button className="secondary-button compact" onClick={playClip}><Play size={15} /> Play</button><button className="icon-button" aria-label="Delete recording" onClick={removeClip}><Trash2 size={16} /></button></div></div>}
             <div className="record-footer"><button className="text-button" onClick={() => setStep("setup")}><ArrowLeft size={15} /> Back</button><button className="primary-button small" disabled={!clipUrl || recording} onClick={nextPrompt}>{promptIndex === prompts.length - 1 ? "Review session" : "Save & next segment"} <ArrowRight size={16} /></button></div>
-            <audio ref={audioRef} onEnded={() => setPlaying(false)} hidden />
+            <audio ref={audioRef} hidden />
           </div>}
 
           {step === "review" && <div className="panel review-panel">
