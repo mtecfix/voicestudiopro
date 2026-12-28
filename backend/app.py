@@ -69,7 +69,7 @@ def handler(event, context):
                 return response(400, {"error": {"code": "INVALID_SPEAKER_TYPE", "message": "Speaker type is not supported."}})
             if not isinstance(terms_version, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", terms_version):
                 return response(400, {"error": {"code": "INVALID_TERMS_VERSION", "message": "A valid terms version is required."}})
-            if not isinstance(purposes, list) or not purposes or len(purposes) != len(set(purposes)) or any(p not in allowed_purposes for p in purposes):
+            if not isinstance(purposes, list) or not purposes or any(not isinstance(p, str) for p in purposes) or len(purposes) != len(set(purposes)) or any(p not in allowed_purposes for p in purposes):
                 return response(400, {"error": {"code": "INVALID_PURPOSES", "message": "One or more supported consent purposes are required."}})
             if body.get("authorizationConfirmed") is not True:
                 return response(403, {"error": {"code": "AUTHORIZATION_REQUIRED", "message": "Explicit authorization confirmation is required."}})
