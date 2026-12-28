@@ -227,6 +227,8 @@ def handler(event, context):
             ).get("Item")
             if not session or not asset or asset.get("sessionId") != session_id:
                 return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            if asset.get("state") != "UPLOAD_PENDING":
+                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is no longer pending."}})
             revoked = table.get_item(
                 Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"},
                 ConsistentRead=True,
@@ -236,12 +238,11 @@ def handler(event, context):
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                     UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ConditionExpression="#state = :pending",
                     ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":updated": now()},
+                    ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":pending": "UPLOAD_PENDING", ":updated": now()},
                 )
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
-            if asset.get("state") != "UPLOAD_PENDING":
-                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is no longer pending."}})
             body = parse_body(event)
             supplied_parts = body.get("parts")
             if not isinstance(supplied_parts, list) or len(supplied_parts) != asset["partCount"]:
