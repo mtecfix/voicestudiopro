@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import AuthScreen from "./components/AuthScreen";
 import { cognitoConfigured, restoreAccessToken, signOutUser } from "./lib/cognito";
 import { completeAudioUpload, createConsentRecord, createRecordingSession, createUploadIntent, uploadAudioBlob } from "./lib/recordingApi";
+import { analyzeAudioBlob, getAudioQualityFindings, type AudioQualityMetrics } from "./lib/audioQuality";
 import {
   ArrowLeft, ArrowRight, AudioLines, Check, CheckCircle2, CircleHelp,
   Headphones, Mic, MicOff, Pause, Play, ShieldCheck, Sparkles, Trash2,
@@ -60,6 +61,7 @@ export default function App() {
   const [elapsed, setElapsed] = useState(0);
   const [promptIndex, setPromptIndex] = useState(0);
   const [clips, setClips] = useState<Record<number, string>>({});
+  const [qualityMetrics, setQualityMetrics] = useState<Record<number, AudioQualityMetrics>>({});
   const [notice, setNotice] = useState("Your recordings stay in this browser prototype. No upload is configured.");
   const [sessionStartedAt] = useState(() => new Date().toISOString());
   const streamRef = useRef<MediaStream | null>(null);
@@ -91,6 +93,7 @@ export default function App() {
       streamRef.current = null;
       Object.values(clips).forEach((url) => URL.revokeObjectURL(url));
       setClips({});
+      setQualityMetrics({});
       setMicReady(false);
       setRecording(false);
       setAuthorized(false);
@@ -185,6 +188,11 @@ export default function App() {
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         const url = URL.createObjectURL(blob);
+        void analyzeAudioBlob(blob).then((metrics) => {
+          setQualityMetrics((current) => ({ ...current, [promptIndex]: metrics }));
+        }).catch(() => {
+          setNotice("Segment captured. Browser audio analysis was unavailable; listen back carefully.");
+        });
         setUploadState("idle");
         setUploadError("");
         setClips((current) => {
@@ -216,6 +224,11 @@ export default function App() {
     setUploadState("idle");
     setUploadError("");
     setClips((current) => {
+      const next = { ...current };
+      delete next[promptIndex];
+      return next;
+    });
+    setQualityMetrics((current) => {
       const next = { ...current };
       delete next[promptIndex];
       return next;
@@ -382,7 +395,7 @@ export default function App() {
             <div className="review-success"><div><Check size={27} /></div><span>CAPTURE SESSION COMPLETE</span></div>
             <h3>Your recordings are ready for review.</h3>
             <p className="muted center">You captured {completed} of {prompts.length} guided segments. Audio QA and provider processing have not run yet.</p>
-            <div className="review-list">{prompts.map((prompt, index) => <div className="review-row" key={prompt.title}><div className="review-check">{clips[index] ? <Check size={15} /> : <MicOff size={15} />}</div><div className="review-meta"><strong>{prompt.title}</strong><span>{clips[index] ? "Captured locally" : "Not recorded"}</span></div>{clips[index] && <button className="text-button" onClick={() => { setPromptIndex(index); setStep("record"); }}>Review <ArrowRight size={14} /></button>}</div>)}</div>
+            <div className="review-list">{prompts.map((prompt, index) => <div className="review-row" key={prompt.title}><div className="review-check">{clips[index] ? <Check size={15} /> : <MicOff size={15} />}</div><div className="review-meta"><strong>{prompt.title}</strong><span>{clips[index] ? "Captured locally" : "Not recorded"}</span>{qualityMetrics[index] && <span>Duration {qualityMetrics[index].durationSeconds.toFixed(1)}s · Peak {Number.isFinite(qualityMetrics[index].peakDbfs) ? qualityMetrics[index].peakDbfs.toFixed(1) + " dBFS" : "—"} · RMS {Number.isFinite(qualityMetrics[index].rmsDbfs) ? qualityMetrics[index].rmsDbfs.toFixed(1) + " dBFS" : "—"} · Silence {qualityMetrics[index].silencePercent.toFixed(1)}% · Clipping {qualityMetrics[index].clippingPercent.toFixed(3)}%</span>{qualityMetrics[index] && getAudioQualityFindings(qualityMetrics[index]).map((finding, findingIndex) => <span className={finding.level === "warning" ? "quality-warning" : "quality-good"} key={findingIndex}>{finding.message}</span>)}</div>{clips[index] && <button className="text-button" onClick={() => { setPromptIndex(index); setStep("record"); }}>Review <ArrowRight size={14} /></button>}</div>)}</div>
             <div className="notice-box"><UploadCloud size={19} /><div><strong>Next: audio quality checks</strong><p>Audio QA processing and provider provisioning are not connected yet.</p></div></div>
             {cognitoConfigured && <div className="upload-card">
               <div><strong>Secure audio upload</strong><p className="muted">Upload captured segments to your private S3 bucket using short-lived multipart URLs.</p></div>
