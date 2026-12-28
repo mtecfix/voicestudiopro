@@ -46,8 +46,12 @@ export default function App() {
   const [step, setStep] = useState<Step>("consent");
   const [authReady, setAuthReady] = useState(!cognitoConfigured);
   const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [consentId, setConsentId] = useState<string | null>(null);\n  const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
-  const [consentBusy, setConsentBusy] = useState(false);\n  const [uploadState, setUploadState] = useState<"idle" | "uploading" | "complete" | "error">("idle");\n  const [uploadProgress, setUploadProgress] = useState(0);\n  const [uploadError, setUploadError] = useState("");
+  const [consentId, setConsentId] = useState<string | null>(null);
+  const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [uploadState, setUploadState] = useState<"idle" | "uploading" | "complete" | "error">("idle");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [speakerOwnVoice, setSpeakerOwnVoice] = useState(true);
   const [micReady, setMicReady] = useState(false);
@@ -236,7 +240,9 @@ export default function App() {
       },
       storage: uploadState === "complete" ? "private_s3" : "browser_local_only",
       uploadConfigured: cognitoConfigured && Boolean(recordingSessionId),
-      uploadState,\n      consentReference: consentId,\n      recordingSessionId,
+      uploadState,
+      consentReference: consentId,
+      recordingSessionId,
       segments: prompts.map((prompt, index) => ({
         segmentNumber: index + 1,
         title: prompt.title,
