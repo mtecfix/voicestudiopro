@@ -152,3 +152,19 @@ input[type="radio"],input[type="checkbox"] { accent-color:#25836a;width:16px;hei
 .upload-track { height:6px;overflow:hidden;border-radius:8px;background:#e1e9e5; }
 .upload-track span { display:block;height:100%;border-radius:8px;background:#39836b;transition:width .2s ease; }
 .upload-caption { color:#748477;font-size:10px;font-variant-numeric:tabular-nums; }
+
+
+.quality-warning {
+  display: block;
+  color: #9a5a12;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  margin-top: 0.2rem;
+}
+.quality-good {
+  display: block;
+  color: #26734d;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  margin-top: 0.2rem;
+}
