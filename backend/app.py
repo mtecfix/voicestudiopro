@@ -322,6 +322,8 @@ def handler(event, context):
             ).get("Item")
             if not session or not asset or asset.get("sessionId") != session_id:
                 return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            if asset.get("state") != "UPLOAD_PENDING":
+                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
             body = parse_body(event)
             supplied_parts = body.get("parts")
             if not isinstance(supplied_parts, list) or len(supplied_parts) != asset["partCount"]:
