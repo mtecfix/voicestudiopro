@@ -198,6 +198,32 @@ class ConsentEndpointTests(unittest.TestCase):
         self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
         create_upload.assert_not_called()
 
+    def test_completed_asset_is_not_aborted_again_after_consent_revocation(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        asset_id = str(uuid.uuid4())
+        session = {"consentId": str(uuid.uuid4())}
+        asset = {
+            "sessionId": session_id,
+            "state": "UPLOADED",
+            "objectKey": "raw/user/session/asset",
+            "uploadId": "already-completed-upload",
+            "partCount": 1,
+        }
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": session},
+            {"Item": asset},
+        ]), patch.object(app.s3, "abort_multipart_upload") as abort_upload:
+            result = app.handler(self.event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/complete",
+                {"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"'}]},
+                {"sessionId": session_id, "assetId": asset_id},
+            ), None)
+        self.assertEqual(result["statusCode"], 409)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "UPLOAD_NOT_PENDING")
+        abort_upload.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
