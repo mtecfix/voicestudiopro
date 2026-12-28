@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { FormEvent } from "react";
 import { ArrowRight, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import {
   confirmEmailRegistration,
@@ -18,7 +19,7 @@ export default function AuthScreen({ onAuthenticated }: Props) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  async function submit(event: React.FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError("");
