@@ -36,6 +36,8 @@ jobs:
           AWS_DEFAULT_REGION: us-east-1
           TABLE_NAME: voice-studio-ci-table
           MEDIA_BUCKET: voice-studio-ci-bucket
+          AWS_ACCESS_KEY_ID: testing
+          AWS_SECRET_ACCESS_KEY: testing
         run: |
           python -m compileall -q backend
           python -m unittest discover -s backend/tests -v
