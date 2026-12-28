@@ -49,3 +49,56 @@ Response:
 {"error":{"code":"PROFILE_NOT_AVAILABLE","message":"The selected profile cannot be used.","requestId":"opaque-request-id","retryable":false}}
 ```
 Never return stack traces, provider secrets, raw vendor payloads, private S3 keys or internal account identifiers.
+
+
+## Implemented AWS foundation routes
+
+The SAM starter currently implements these authenticated routes. The HTTP API stage is `v1`; route paths below include the stage prefix in the public URL.
+
+### Create recording session
+
+`POST /v1/recording-sessions`
+
+```json
+{
+  "consentId": "opaque-consent-reference",
+  "speakerType": "own_voice",
+  "authorizationConfirmed": true
+}
+```
+
+Returns `201` with `sessionId`, `state` and `createdAt`. `speakerType` must be `own_voice` or `explicitly_authorized_speaker`.
+
+### Create multipart upload intent
+
+`POST /v1/recording-sessions/{sessionId}/assets`
+
+```json
+{
+  "contentType": "audio/webm",
+  "expectedSizeBytes": 4200000,
+  "segmentId": "segment-01"
+}
+```
+
+Returns `assetId`, `uploadId`, `partSizeBytes`, an ordered list of short-lived presigned part URLs and `expiresInSeconds`. Current supported media types are WebM, MP4, MPEG and WAV audio. Maximum declared size is 200 MiB per asset.
+
+Upload each part to its corresponding URL using HTTP PUT. Capture each response's `ETag` header exactly, including quotes.
+
+### Complete multipart upload
+
+`POST /v1/recording-sessions/{sessionId}/assets/{assetId}/complete`
+
+```json
+{
+  "parts": [
+    { "partNumber": 1, "etag": "\"etag-from-s3-response\"" }
+  ]
+}
+```
+
+Returns `200` with asset state and actual byte size after S3 completion and a metadata size check. This endpoint expects the complete ordered part list.
+
+### Authorization and limitations
+
+API Gateway validates the Cognito JWT. The Lambda derives the owner from the verified JWT subject and checks that the session and asset belong to that subject. The consent reference is currently only stored as metadata; it is not checked against a consent ledger. Do not treat this API foundation as sufficient consent enforcement or use it for production voice cloning until versioned consent verification, purpose/provider scope, revocation and audit controls are implemented.
