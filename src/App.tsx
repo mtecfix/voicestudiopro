@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AuthScreen from "./components/AuthScreen";
 import { cognitoConfigured, restoreAccessToken, signOutUser } from "./lib/cognito";
-import { createConsentRecord, createRecordingSession } from "./lib/recordingApi";
+import { completeAudioUpload, createConsentRecord, createRecordingSession, createUploadIntent, uploadAudioBlob } from "./lib/recordingApi";
 import {
   ArrowLeft, ArrowRight, AudioLines, Check, CheckCircle2, CircleHelp,
   Headphones, Mic, MicOff, Pause, Play, ShieldCheck, Sparkles, Trash2,
@@ -47,7 +47,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(!cognitoConfigured);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [consentId, setConsentId] = useState<string | null>(null);\n  const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
-  const [consentBusy, setConsentBusy] = useState(false);
+  const [consentBusy, setConsentBusy] = useState(false);\n  const [uploadState, setUploadState] = useState<"idle" | "uploading" | "complete" | "error">("idle");\n  const [uploadProgress, setUploadProgress] = useState(0);\n  const [uploadError, setUploadError] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [speakerOwnVoice, setSpeakerOwnVoice] = useState(true);
   const [micReady, setMicReady] = useState(false);
@@ -229,6 +229,41 @@ export default function App() {
     setNotice("Session manifest exported. Audio files remain in this browser session.");
   }
 
+  async function uploadSessionAudio() {
+    if (!cognitoConfigured || !accessToken || !recordingSessionId || uploadState === "uploading") return;
+    setUploadState("uploading");
+    setUploadProgress(0);
+    setUploadError("");
+    const entries = Object.entries(clips);
+    let uploaded = 0;
+    try {
+      for (const [index, url] of entries) {
+        const blob = await fetch(url).then((result) => {
+          if (!result.ok) throw new Error("A locally captured audio segment could not be read.");
+          return result.blob();
+        });
+        const contentType = blob.type || "audio/webm";
+        const intent = await createUploadIntent(import.meta.env.VITE_API_BASE_URL, accessToken, recordingSessionId, {
+          contentType,
+          expectedSizeBytes: blob.size,
+          segmentId: "segment-" + String(Number(index) + 1).padStart(2, "0"),
+        });
+        const parts = await uploadAudioBlob(intent, blob, (partBytes, totalBytes) => {
+          const overall = ((uploaded + partBytes / totalBytes) / entries.length) * 100;
+          setUploadProgress(Math.min(99, Math.round(overall)));
+        });
+        await completeAudioUpload(import.meta.env.VITE_API_BASE_URL, accessToken, recordingSessionId, intent.assetId, parts);
+        uploaded += 1;
+        setUploadProgress(Math.round((uploaded / entries.length) * 100));
+      }
+      setUploadState("complete");
+      setNotice("Audio segments uploaded to your private S3 storage. Audio QA has not run yet.");
+    } catch (error) {
+      setUploadState("error");
+      setUploadError(error instanceof Error ? error.message : "Secure upload failed.");
+    }
+  }
+
   function nextPrompt() {
     if (promptIndex < prompts.length - 1) setPromptIndex((value) => value + 1);
     else setStep("review");
@@ -317,6 +352,13 @@ export default function App() {
             <p className="muted center">You captured {completed} of {prompts.length} guided segments. This prototype has not uploaded or processed the audio.</p>
             <div className="review-list">{prompts.map((prompt, index) => <div className="review-row" key={prompt.title}><div className="review-check">{clips[index] ? <Check size={15} /> : <MicOff size={15} />}</div><div className="review-meta"><strong>{prompt.title}</strong><span>{clips[index] ? "Captured locally" : "Not recorded"}</span></div>{clips[index] && <button className="text-button" onClick={() => { setPromptIndex(index); setStep("record"); }}>Review <ArrowRight size={14} /></button>}</div>)}</div>
             <div className="notice-box"><UploadCloud size={19} /><div><strong>Next: secure upload and audio quality checks</strong><p>Backend upload, QA processing and provider provisioning are not connected yet.</p></div></div>
+            {cognitoConfigured && <div className="upload-card">
+              <div><strong>Secure audio upload</strong><p className="muted">Upload captured segments to your private S3 bucket using short-lived multipart URLs.</p></div>
+              {uploadState === "complete" ? <div className="clip-status"><CheckCircle2 size={17} /> Upload complete</div> : <button className="secondary-button" disabled={!recordingSessionId || completed === 0 || uploadState === "uploading"} onClick={() => { void uploadSessionAudio(); }}>{uploadState === "uploading" ? "Uploading…" : "Upload captured audio"} <UploadCloud size={16} /></button>}
+              {uploadState === "uploading" && <div className="upload-track"><span style={{ width: uploadProgress + "%" }} /></div>}
+              {uploadState === "uploading" && <span className="upload-caption">{uploadProgress}% uploaded</span>}
+              {uploadError && <div className="error-message" role="alert">{uploadError}</div>}
+            </div>}
             <button className="secondary-button" onClick={exportSessionManifest}>Export session manifest <UploadCloud size={16} /></button>
             <button className="primary-button" onClick={() => { setPromptIndex(0); setStep("record"); }}>Back to recordings <ArrowLeft size={16} /></button>
             <button className="text-button" onClick={() => { Object.values(clips).forEach(URL.revokeObjectURL); setClips({}); setAuthorized(false); setMicReady(false); streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; setStep("consent"); }}>Start a new session</button>
