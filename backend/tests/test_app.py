@@ -137,6 +137,32 @@ class ConsentEndpointTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 403)
         self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
 
+    def test_upload_intent_rejects_revoked_consent(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        session = {"consentId": str(uuid.uuid4())}
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": session},
+            {"Item": {"revokedAt": "2026-12-28T00:00:00+00:00"}},
+        ]), patch.object(app.s3, "create_multipart_upload") as create_upload:
+            result = app.handler({
+                "routeKey": "POST /recording-sessions/{sessionId}/assets",
+                "pathParameters": {"sessionId": session_id},
+                "requestContext": {
+                    "http": {"method": "POST"},
+                    "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
+                },
+                "body": json.dumps({
+                    "contentType": "audio/webm",
+                    "expectedSizeBytes": 1024,
+                    "segmentId": "segment-01",
+                }),
+            }, None)
+        self.assertEqual(result["statusCode"], 403)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
+        create_upload.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
