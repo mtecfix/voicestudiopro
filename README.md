@@ -28,7 +28,11 @@ The same branch now includes an AWS SAM starter (`template.yaml`) with Cognito J
 
 ## Important limitations
 
-The browser UI is not yet connected to the AWS API; its recordings remain in browser memory as temporary object URLs. The consent reference is stored by the API but is not yet validated against a versioned consent ledger. Media inspection, duration/checksum validation, quotas, asynchronous audio QA, audit-event workflows, deletion, voice-provider provisioning and video-provider integration are not implemented. Do not use this as a production voice-data platform or upload real customer voice datasets yet.
+The React app now includes an optional Cognito sign-in/sign-up/verification flow when the Vite Cognito environment variables are configured. With Cognito and the API base URL configured, the authorization screen creates a user-scoped, versioned consent record for the recording_capture purpose before continuing. Local-only development remains available when Cognito is not configured. The current UI still keeps captured audio in browser memory and does not upload it; the multipart upload client is present but not yet wired into the review workflow. Consent records are application-level evidence and do not establish identity, legal capacity, ownership or provider-specific authorization. Media inspection, duration/checksum validation, quotas, asynchronous audio QA, full audit-event workflows, deletion, voice-provider provisioning and video-provider integration remain unimplemented. Do not use this as a production voice-data platform or upload real customer voice datasets yet.
+
+### Optional Cognito configuration
+
+Copy .env.example to .env.local and set the deployment outputs for the Cognito user pool, public app client, AWS region and API base URL. Use placeholders in committed files; never commit .env.local. When Cognito variables are absent or retain REPLACE_ placeholders, the app stays in local prototype mode. Cognito sign-in uses email and password; the initial screen supports registration and email confirmation. Configure any additional MFA or account-recovery requirements in the user pool before production use.
 
 ## Product and architecture documentation
 
