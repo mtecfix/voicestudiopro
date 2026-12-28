@@ -157,19 +157,19 @@ Resources:
           Type: HttpApi
           Properties:
             ApiId: !Ref RecordingApi
-            Path: /v1/recording-sessions
+            Path: /recording-sessions
             Method: POST
         CreateAssetUploadIntent:
           Type: HttpApi
           Properties:
             ApiId: !Ref RecordingApi
-            Path: /v1/recording-sessions/{sessionId}/assets
+            Path: /recording-sessions/{sessionId}/assets
             Method: POST
         CompleteAssetUpload:
           Type: HttpApi
           Properties:
             ApiId: !Ref RecordingApi
-            Path: /v1/recording-sessions/{sessionId}/assets/{assetId}/complete
+            Path: /recording-sessions/{sessionId}/assets/{assetId}/complete
             Method: POST
 
 Outputs:
