@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AuthScreen from "./components/AuthScreen";
 import { cognitoConfigured, restoreAccessToken, signOutUser } from "./lib/cognito";
-import { createConsentRecord } from "./lib/recordingApi";
+import { createConsentRecord, createRecordingSession } from "./lib/recordingApi";
 import {
   ArrowLeft, ArrowRight, AudioLines, Check, CheckCircle2, CircleHelp,
   Headphones, Mic, MicOff, Pause, Play, ShieldCheck, Sparkles, Trash2,
@@ -46,7 +46,7 @@ export default function App() {
   const [step, setStep] = useState<Step>("consent");
   const [authReady, setAuthReady] = useState(!cognitoConfigured);
   const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [consentId, setConsentId] = useState<string | null>(null);
+  const [consentId, setConsentId] = useState<string | null>(null);\n  const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
   const [consentBusy, setConsentBusy] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [speakerOwnVoice, setSpeakerOwnVoice] = useState(true);
@@ -93,6 +93,12 @@ export default function App() {
           authorizationConfirmed: true,
         });
         setConsentId(record.consentId);
+        const session = await createRecordingSession(import.meta.env.VITE_API_BASE_URL, accessToken, {
+          consentId: record.consentId,
+          speakerType: speakerOwnVoice ? "own_voice" : "explicitly_authorized_speaker",
+          authorizationConfirmed: true,
+        });
+        setRecordingSessionId(session.sessionId);
       } catch (error) {
         setMicError(error instanceof Error ? error.message : "Consent could not be saved.");
         setConsentBusy(false);
@@ -204,7 +210,7 @@ export default function App() {
         confirmed: authorized,
       },
       storage: "browser_local_only",
-      uploadConfigured: false,\n      consentReference: consentId,
+      uploadConfigured: false,\n      consentReference: consentId,\n      recordingSessionId,
       segments: prompts.map((prompt, index) => ({
         segmentNumber: index + 1,
         title: prompt.title,
@@ -240,7 +246,7 @@ export default function App() {
           <span className="brand-mark"><Waves size={21} /></span>
           <span>voice<span className="brand-light">studio</span><small>PRO</small></span>
         </a>
-        <div className="topbar-right"><span className="secure"><ShieldCheck size={15} /> {cognitoConfigured ? "Authenticated session" : "Private local session"}</span>{accessToken && <button className="text-button" onClick={() => { void signOutUser().finally(() => { setAccessToken(null); setConsentId(null); }); }}>Sign out</button>}<span className="avatar">VS</span></div>
+        <div className="topbar-right"><span className="secure"><ShieldCheck size={15} /> {cognitoConfigured ? "Authenticated session" : "Private local session"}</span>{accessToken && <button className="text-button" onClick={() => { void signOutUser().finally(() => { setAccessToken(null); setConsentId(null); setRecordingSessionId(null); }); }}>Sign out</button>}<span className="avatar">VS</span></div>
       </header>
 
       <main className="main-layout">
