@@ -22,9 +22,13 @@ npm run dev
 
 Open the Vite URL in a supported browser. Microphone capture requires HTTPS or localhost and explicit browser permission.
 
+## Current backend foundation
+
+The same branch now includes an AWS SAM starter (`template.yaml`) with Cognito JWT authorization, API Gateway HTTP API, a private encrypted S3 bucket, DynamoDB metadata, and Lambda routes for recording-session creation and multipart upload intent/completion. See [infrastructure deployment notes](infrastructure/README.md) and the [API specification](docs/API_SPECIFICATION.md).
+
 ## Important limitations
 
-This is a front-end prototype only. Recordings remain in browser memory as temporary object URLs. Authentication, durable persistence, AWS upload, server-side audio QA, voice-provider provisioning and video-provider integration are not yet implemented. Do not use this prototype for production or real customer voice datasets.
+The browser UI is not yet connected to the AWS API; its recordings remain in browser memory as temporary object URLs. The consent reference is stored by the API but is not yet validated against a versioned consent ledger. Media inspection, duration/checksum validation, quotas, asynchronous audio QA, audit-event workflows, deletion, voice-provider provisioning and video-provider integration are not implemented. Do not use this as a production voice-data platform or upload real customer voice datasets yet.
 
 ## Product and architecture documentation
 
