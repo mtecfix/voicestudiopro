@@ -23,6 +23,10 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
         self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
+    def test_authenticated_dataset_qa_route_is_exposed(self):
+        self.assertIn("Path: /recording-sessions/{sessionId}/qa", TEMPLATE)
+        self.assertIn("Method: GET", TEMPLATE)
+
     def test_old_object_versions_expire(self):
         self.assertIn("NoncurrentVersionExpiration", TEMPLATE)
 
