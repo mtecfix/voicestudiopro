@@ -7,6 +7,11 @@ Parameters:
     Type: String
     Default: http://localhost:5173
     Description: Exact browser origin allowed to call the API.
+  AllowSelfSignUp:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Leave false so only accounts created by the administrator can sign in.
 
 Globals:
   Function:
@@ -18,13 +23,16 @@ Globals:
         TABLE_NAME: !Ref MetadataTable
         MEDIA_BUCKET: !Ref MediaBucket
 
+Conditions:
+  AdminCreatesUsersOnly: !Equals [!Ref AllowSelfSignUp, 'false']
+
 Resources:
   VoiceUserPool:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub '${AWS::StackName}-users'
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: false
+        AllowAdminCreateUserOnly: !If [AdminCreatesUsersOnly, true, false]
       AutoVerifiedAttributes:
         - email
       UsernameAttributes:
@@ -132,6 +140,11 @@ Resources:
             MaxAge: 600
       LifecycleConfiguration:
         Rules:
+          # Versioning keeps deleted or replaced audio; remove those old copies.
+          - Id: ExpireNoncurrentVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
           - Id: AbortIncompleteMultipartUploads
             Status: Enabled
             AbortIncompleteMultipartUpload:
@@ -150,6 +163,8 @@ Resources:
               Action:
                 - s3:AbortMultipartUpload
                 - s3:PutObject
+                # head_object (upload validation) requires read permission.
+                - s3:GetObject
                 - s3:DeleteObject
               Resource: !Sub '${MediaBucket.Arn}/raw/*'
       Events:

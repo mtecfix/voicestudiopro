@@ -1,0 +1,20 @@
+import pathlib
+import unittest
+
+TEMPLATE = (pathlib.Path(__file__).parents[2] / "template.yaml").read_text()
+
+
+class TemplateSafetyTests(unittest.TestCase):
+    def test_function_can_read_uploaded_objects(self):
+        self.assertIn("- s3:GetObject", TEMPLATE)
+
+    def test_self_sign_up_is_off_by_default(self):
+        self.assertIn("AllowSelfSignUp:\n    Type: String\n    Default: 'false'", TEMPLATE)
+        self.assertNotIn("AllowAdminCreateUserOnly: false", TEMPLATE)
+
+    def test_old_object_versions_expire(self):
+        self.assertIn("NoncurrentVersionExpiration", TEMPLATE)
+
+
+if __name__ == "__main__":
+    unittest.main()
