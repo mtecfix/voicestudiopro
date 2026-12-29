@@ -86,6 +86,22 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "FAILED_COMPLETION")
         self.assertEqual(self.s3.aborted, ["up-1"])
 
+    def test_revoked_consent_deletes_completed_object_during_recovery(self):
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CONSENT_REVOKED")
+        self.assertEqual(self.s3.deleted, ["raw/key"])
+
+    def test_transient_s3_head_error_leaves_completion_for_retry(self):
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.errors["head"] = ClientError("InternalError")
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.state(), "COMPLETING")
+
     def test_recent_completion_is_not_touched(self):
         self.table.items[KEY]["updatedAt"] = app.now()
         result = app.reconcile_handler({}, None)
