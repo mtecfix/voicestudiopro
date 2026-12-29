@@ -31,13 +31,13 @@ Requirements: Node.js 20+.
 - Authenticated session-status API with pagination and response-field allowlisting.
 - Pending-upload cancellation with conditional DynamoDB transitions and S3 abort.
 - First-pass browser-local audio signal advisories.
-- Backend unit tests and GitHub Actions for frontend typecheck/build, backend tests and secret scanning.
+- Frontend audio-quality unit tests, a Playwright browser E2E foundation, backend unit tests, and GitHub Actions for frontend typecheck/build, both frontend test layers, backend tests and secret scanning (the browser suite is being added in the current open PR).
 
-The latest checked Application CI and secret-scan runs on the current main commit succeeded. The frontend CI runs a TypeScript/Vite build; it does **not** provide browser E2E or frontend component-test coverage. Backend tests cover request validation, consent checks, safe session status, upload cancellation, race cases and infrastructure-template safeguards.
+The latest checked CI on PR #8 succeeded, including the Vitest audio-quality suite and backend/secret checks. PR #7 (upload completion reconciliation), PR #8 (frontend unit tests), and the browser E2E work are open pull requests and are not yet merged into main. The Playwright suite uses synthetic browser media mocks; it does not test real microphone hardware, deployed Cognito, AWS, or provider services. Backend tests cover request validation, consent checks, safe session status, upload cancellation, race cases and infrastructure-template safeguards.
 
 ### Important known gaps
 
-- No browser E2E or frontend component-test suite yet.
+- Browser E2E coverage is still limited: the current Playwright change covers consent gating, denied microphone permission, recording, retakes and segment advancement; upload and deployed-service workflows still need coverage.
 - No live AWS deployment or verified end-to-end Cognito/S3 environment test.
 - A Lambda failure after an upload enters `COMPLETING` can leave it stuck; automated reconciliation is not implemented.
 - Upload resume/recovery and end-to-end checksum/integrity verification are incomplete.
@@ -52,7 +52,7 @@ The latest checked Application CI and secret-scan runs on the current main commi
 
 1. **Reconcile Linear with merged code.** Update the M0, M2 and M3 issues based on merged PRs and passing CI. Keep M1 open until its outstanding infrastructure validation and environment-specific verification are evidenced.
 2. **Close the upload lifecycle reliability gap.** Implement and test reconciliation for assets stuck in `COMPLETING` or `CANCELING`; verify S3 multipart/object state before changing DynamoDB state.
-3. **Add frontend tests and browser E2E.** Cover consent gating, recording interruptions, retakes, session review, upload progress and recovery.
+3. **Expand browser E2E coverage.** Add interruption/cleanup, complete-session review, upload progress/failure/retry and authenticated-session scenarios. The current Playwright PR is only the first browser test layer.
 4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
 5. **Complete resumable uploads and integrity checks.**
 6. **Build media inspection, quarantine and asynchronous dataset QA.**
@@ -68,7 +68,7 @@ The latest checked Application CI and secret-scan runs on the current main commi
 - Do not deploy production infrastructure, use live provider credentials/traffic, incur paid provider usage, merge unreviewed changes or launch publicly without explicit human approval.
 - Treat consent as a required authorization boundary. Never implement non-consensual cloning, impersonation, deception or provider-safeguard bypasses.
 
-**Current gate:** close the stuck-upload reconciliation gap, add frontend/browser verification, and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
+**Current gate:** review and merge the upload-reconciliation and frontend-test PRs; complete the initial browser-test CI; expand browser coverage and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
 
 ## Documentation
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
@@ -94,6 +94,10 @@ npm run dev
 
 # Run frontend unit tests
 npm test
+
+# Run browser E2E tests (installs Chromium once with the command below)
+npx playwright install chromium
+npm run test:e2e
 ```
 
 Open the Vite URL in a supported browser. Microphone capture requires HTTPS or localhost and explicit browser permission.
