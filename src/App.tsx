@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AuthScreen from "./components/AuthScreen";
 import { cognitoConfigured, getAuthenticatedUserId, restoreAccessToken, signOutUser } from "./lib/cognito";
-import { completeAudioUpload, createConsentRecord, createRecordingSession, createUploadIntent, resumeAudioUpload, uploadAudioBlob, uploadAudioParts } from "./lib/recordingApi";
+import { completeAudioUpload, createConsentRecord, createRecordingSession, createUploadIntent, uploadAudioBlob } from "./lib/recordingApi";
+import { resumePendingUpload } from "./lib/uploadRecovery";
 import { clearPendingUploads, deletePendingUpload, listPendingUploads, savePendingUpload, PENDING_UPLOAD_TTL_MS, type PendingUploadRecord } from "./lib/pendingUploadStore";
 import { analyzeAudioBlob, getAudioQualityFindings, type AudioQualityMetrics } from "./lib/audioQuality";
 import {
@@ -323,29 +324,14 @@ export default function App() {
     setUploadProgress(0);
     setUploadError("");
     try {
-      const apiBase = import.meta.env.VITE_API_BASE_URL;
-      const plan = await resumeAudioUpload(apiBase, accessToken, record.sessionId, record.assetId);
-      if (plan.partSizeBytes !== record.partSizeBytes) {
-        throw new Error("The saved audio does not match the server upload plan. Remove this recovery copy and start a new upload.");
-      }
-      const uploadedBytes = plan.uploadedParts.reduce((total, part) => {
-        const start = (part.partNumber - 1) * record.partSizeBytes;
-        return total + Math.max(0, Math.min(record.partSizeBytes, record.blob.size - start));
-      }, 0);
-      const missingParts = await uploadAudioParts(
-        plan.partSizeBytes,
-        plan.missingParts,
-        record.blob,
-        (partBytes, totalBytes) => {
-          const total = Math.max(1, record.blob.size);
-          setUploadProgress(Math.min(99, Math.round(((uploadedBytes + partBytes) / total) * 100)));
+      await resumePendingUpload(
+        import.meta.env.VITE_API_BASE_URL,
+        accessToken,
+        record,
+        (uploadedBytes, totalBytes) => {
+          setUploadProgress(Math.min(99, Math.round((uploadedBytes / Math.max(1, totalBytes)) * 100)));
         },
       );
-      await completeAudioUpload(
-        apiBase, accessToken, record.sessionId, record.assetId,
-        [...plan.uploadedParts, ...missingParts],
-      );
-      await deletePendingUpload(record.assetId);
       await refreshPendingUploads();
       setUploadProgress(100);
       setUploadState("complete");
