@@ -11,7 +11,7 @@ describe("resumable multipart client", () => {
       new Response(null, { status: 200, headers: { ETag: '"part-two-etag"' } }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const blob = new Blob([new Uint8Array(10 * 1024 * 1024)], { type: "audio/webm" });
+    const blob = new Blob([new ArrayBuffer(10 * 1024 * 1024)], { type: "audio/webm" });
     const progress = vi.fn();
 
     const completed = await uploadAudioParts(
@@ -30,7 +30,7 @@ describe("resumable multipart client", () => {
   });
 
   it("rejects duplicate, out-of-range, and non-HTTPS upload URLs", async () => {
-    const blob = new Blob([new Uint8Array(5 * 1024 * 1024)]);
+    const blob = new Blob([new ArrayBuffer(5 * 1024 * 1024)]);
     await expect(uploadAudioParts(5 * 1024 * 1024, [
       { partNumber: 1, url: "https://s3.example.test/one" },
       { partNumber: 1, url: "https://s3.example.test/duplicate" },
