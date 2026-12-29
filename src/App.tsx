@@ -329,7 +329,7 @@ export default function App() {
         accessToken,
         record,
         (uploadedBytes) => {
-          setUploadProgress(Math.min(99, Math.round((uploadedBytes / Math.max(1, totalBytes)) * 100)));
+          setUploadProgress(Math.min(99, Math.round((uploadedBytes / Math.max(1, record.blob.size)) * 100)));
         },
       );
       await refreshPendingUploads();
