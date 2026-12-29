@@ -71,7 +71,7 @@ class FakeBody:
 class FakeS3:
     def __init__(self):
         self.aborted, self.completed, self.deleted, self.errors, self.on_abort = [], [], [], {}, None
-        self.media_header = b"\\x1a\\x45\\xdf\\xa3" + b"\\x00" * 60
+        self.media_header = b"\x1a\x45\xdf\xa3" + b"\x00" * 60
         self.completed_parts = []
         self.parts = [{"PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"', "Size": 4096}]
         self.presigned = []
