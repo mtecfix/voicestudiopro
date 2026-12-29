@@ -16,6 +16,9 @@ bucket = os.environ["MEDIA_BUCKET"]
 MAX_BYTES = 200 * 1024 * 1024
 PART_BYTES = 8 * 1024 * 1024
 ALLOWED_TYPES = {"audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"}
+REQUIRED_SEGMENTS = ("segment-01", "segment-02", "segment-03", "segment-04")
+PENDING_ASSET_STATES = {"UPLOAD_PENDING", "COMPLETING", "CANCELING"}
+RETAKE_ASSET_STATES = {"CANCELED", "FAILED_COMPLETION", "REJECTED_SIZE", "REJECTED_METADATA", "REJECTED_FORMAT", "CONSENT_REVOKED"}
 
 
 def response(status, body):
@@ -373,6 +376,100 @@ def handler(event, context):
                 "createdAt": session.get("createdAt"),
                 "updatedAt": session.get("updatedAt"),
                 "assets": assets,
+            })
+
+        if method == "GET" and route == "GET /recording-sessions/{sessionId}/qa":
+            session_id = path_parameters.get("sessionId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id):
+                return response(400, {"error": {"code": "INVALID_SESSION_ID", "message": "Session reference is invalid."}})
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if not session:
+                return response(404, {"error": {"code": "SESSION_NOT_FOUND", "message": "Recording session was not found."}})
+
+            assets = []
+            query_args = {
+                "KeyConditionExpression": Key("pk").eq(f"USER#{uid}") & Key("sk").begins_with("ASSET#"),
+                "FilterExpression": Attr("sessionId").eq(session_id),
+                "ProjectionExpression": "assetId, sessionId, segmentId, #state, createdAt",
+                "ExpressionAttributeNames": {"#state": "state"},
+                "ConsistentRead": True,
+            }
+            while True:
+                page = table.query(**query_args)
+                assets.extend(page.get("Items", []))
+                last_key = page.get("LastEvaluatedKey")
+                if not last_key:
+                    break
+                query_args["ExclusiveStartKey"] = last_key
+
+            by_segment = {segment_id: [] for segment_id in REQUIRED_SEGMENTS}
+            for asset in assets:
+                segment_id = asset.get("segmentId")
+                if segment_id in by_segment:
+                    by_segment[segment_id].append(asset)
+
+            segment_results = []
+            missing, pending, retake, duplicates = [], [], [], []
+            completed_count = 0
+            for segment_id in REQUIRED_SEGMENTS:
+                segment_assets = sorted(
+                    by_segment[segment_id],
+                    key=lambda item: (item.get("createdAt") or "", item.get("assetId") or ""),
+                )
+                uploaded = [item for item in segment_assets if item.get("state") == "UPLOADED"]
+                pending_assets = [item for item in segment_assets if item.get("state") in PENDING_ASSET_STATES]
+                rejected_assets = [item for item in segment_assets if item.get("state") in RETAKE_ASSET_STATES]
+                if uploaded:
+                    completed_count += 1
+                    chosen = uploaded[-1]
+                    segment_state = "UPLOADED"
+                    if len(uploaded) > 1:
+                        duplicates.append(segment_id)
+                elif pending_assets:
+                    chosen = pending_assets[-1]
+                    segment_state = "PENDING"
+                    pending.append(segment_id)
+                elif rejected_assets:
+                    chosen = rejected_assets[-1]
+                    segment_state = "RETAKE_REQUIRED"
+                    retake.append(segment_id)
+                else:
+                    chosen = None
+                    segment_state = "MISSING"
+                    missing.append(segment_id)
+                segment_results.append({
+                    "segmentId": segment_id,
+                    "state": segment_state,
+                    "assetId": chosen.get("assetId") if chosen else None,
+                })
+
+            coverage = round(completed_count * 100 / len(REQUIRED_SEGMENTS))
+            if completed_count == len(REQUIRED_SEGMENTS):
+                status = "READY_FOR_AUDIO_QA"
+            elif retake:
+                status = "RETAKE_REQUIRED"
+            elif pending:
+                status = "IN_PROGRESS"
+            else:
+                status = "INCOMPLETE"
+            return response(200, {
+                "sessionId": session_id,
+                "reportVersion": 1,
+                "scope": "SEGMENT_COMPLETENESS_ONLY",
+                "status": status,
+                "coveragePercent": coverage,
+                "completedSegmentCount": completed_count,
+                "requiredSegmentCount": len(REQUIRED_SEGMENTS),
+                "segments": segment_results,
+                "missingSegmentIds": missing,
+                "pendingSegmentIds": pending,
+                "retakeSegmentIds": retake,
+                "duplicateSegmentIds": duplicates,
+                "notEvaluated": ["duration", "codec", "sample_rate", "channels", "clipping", "silence", "speech_presence", "noise_floor"],
+                "generatedAt": now(),
             })
 
         if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets":
