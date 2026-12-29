@@ -91,6 +91,9 @@ The latest checked Application CI and secret-scan runs on the current main commi
 ```bash
 npm install
 npm run dev
+
+# Run frontend unit tests
+npm test
 ```
 
 Open the Vite URL in a supported browser. Microphone capture requires HTTPS or localhost and explicit browser permission.
