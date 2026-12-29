@@ -65,6 +65,23 @@ export interface ResumedUpload {
   expiresInSeconds: number;
 }
 
+export interface SessionQaReport {
+  sessionId: string;
+  reportVersion: number;
+  scope: "SEGMENT_COMPLETENESS_ONLY";
+  status: "READY_FOR_AUDIO_QA" | "RETAKE_REQUIRED" | "IN_PROGRESS" | "INCOMPLETE";
+  coveragePercent: number;
+  completedSegmentCount: number;
+  requiredSegmentCount: number;
+  segments: Array<{ segmentId: string; state: "UPLOADED" | "PENDING" | "RETAKE_REQUIRED" | "MISSING"; assetId: string | null }>;
+  missingSegmentIds: string[];
+  pendingSegmentIds: string[];
+  retakeSegmentIds: string[];
+  duplicateSegmentIds: string[];
+  notEvaluated: string[];
+  generatedAt: string;
+}
+
 export class RecordingApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
@@ -83,12 +100,18 @@ function apiUrl(baseUrl: string, path: string) {
   return base + path;
 }
 
-async function request<T>(baseUrl: string, accessToken: string, path: string, body: unknown): Promise<T> {
+async function request<T>(
+  baseUrl: string,
+  accessToken: string,
+  path: string,
+  body: unknown,
+  method: "POST" | "GET" = "POST",
+): Promise<T> {
   if (!accessToken) throw new Error("A signed-in access token is required.");
   const result = await fetch(apiUrl(baseUrl, path), {
-    method: "POST",
+    method,
     headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
+    ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
   });
   const payload = await result.json().catch(() => ({}));
   if (!result.ok) {
@@ -100,6 +123,15 @@ async function request<T>(baseUrl: string, accessToken: string, path: string, bo
     );
   }
   return payload as T;
+}
+
+export function getRecordingSessionQa(baseUrl: string, accessToken: string, sessionId: string) {
+  return request<SessionQaReport>(
+    baseUrl, accessToken,
+    `/recording-sessions/${encodeURIComponent(sessionId)}/qa`,
+    undefined,
+    "GET",
+  );
 }
 
 export function createConsentRecord(baseUrl: string, accessToken: string, input: CreateConsentRecordInput) {

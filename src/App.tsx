@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AuthScreen from "./components/AuthScreen";
 import { cognitoConfigured, getAuthenticatedUserId, restoreAccessToken, signOutUser } from "./lib/cognito";
-import { completeAudioUpload, createConsentRecord, createRecordingSession, createUploadIntent, uploadAudioBlob } from "./lib/recordingApi";
+import { completeAudioUpload, createConsentRecord, createRecordingSession, createUploadIntent, getRecordingSessionQa, uploadAudioBlob, type SessionQaReport } from "./lib/recordingApi";
 import { resumePendingUpload } from "./lib/uploadRecovery";
 import { clearPendingUploads, deletePendingUpload, listPendingUploads, savePendingUpload, PENDING_UPLOAD_TTL_MS, type PendingUploadRecord } from "./lib/pendingUploadStore";
 import { analyzeAudioBlob, getAudioQualityFindings, type AudioQualityMetrics } from "./lib/audioQuality";
@@ -59,6 +59,8 @@ export default function App() {
   const [uploadState, setUploadState] = useState<"idle" | "uploading" | "complete" | "error">("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState("");
+  const [serverQa, setServerQa] = useState<SessionQaReport | null>(null);
+  const [qaError, setQaError] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [speakerOwnVoice, setSpeakerOwnVoice] = useState(true);
   const [micReady, setMicReady] = useState(false);
@@ -159,6 +161,8 @@ export default function App() {
           authorizationConfirmed: true,
         });
         setRecordingSessionId(session.sessionId);
+        setServerQa(null);
+        setQaError("");
       } catch (error) {
         setMicError(error instanceof Error ? error.message : "Consent could not be saved.");
         setConsentBusy(false);
@@ -333,6 +337,13 @@ export default function App() {
         },
       );
       await refreshPendingUploads();
+      try {
+        const report = await getRecordingSessionQa(import.meta.env.VITE_API_BASE_URL, accessToken, record.sessionId);
+        setServerQa(report);
+        setQaError("");
+      } catch (error) {
+        setQaError(error instanceof Error ? error.message : "The completeness report could not be loaded.");
+      }
       setUploadProgress(100);
       setUploadState("complete");
       setNotice("The interrupted upload was resumed and completed. Its temporary browser copy was removed.");
@@ -414,7 +425,14 @@ export default function App() {
         setUploadProgress(Math.round((uploaded / entries.length) * 100));
       }
       setUploadState("complete");
-      setNotice("Audio segments uploaded to your private S3 storage. Temporary recovery copies were removed. Audio QA has not run yet.");
+      try {
+        const report = await getRecordingSessionQa(import.meta.env.VITE_API_BASE_URL, accessToken, recordingSessionId);
+        setServerQa(report);
+        setQaError("");
+      } catch (error) {
+        setQaError(error instanceof Error ? error.message : "The completeness report could not be loaded.");
+      }
+      setNotice("Audio segments uploaded to your private S3 storage. Temporary recovery copies were removed. Full acoustic QA has not run yet.");
     } catch (error) {
       setUploadState("error");
       setUploadError(error instanceof Error ? error.message : "Secure upload failed.");
@@ -464,6 +482,18 @@ export default function App() {
             <div><div className="eyebrow">YOUR VOICE WORKSPACE</div><h2>{step === "consent" ? "Before we begin" : step === "setup" ? "Set up your microphone" : step === "record" ? "Guided voice capture" : "Review your recordings"}</h2></div>
             <div className="session-tag"><span className="live-dot" /> SESSION IN PROGRESS</div>
           </div>
+          {serverQa && <div className="upload-card qa-card">
+            <div><strong>Server-side segment completeness</strong><p className="muted">This checks required segment coverage only; acoustic decoding and speech QA have not run.</p></div>
+            <div className="qa-summary"><b>{serverQa.coveragePercent}%</b><span>{serverQa.completedSegmentCount} of {serverQa.requiredSegmentCount} required segments uploaded</span></div>
+            <div className="upload-track"><span style={{ width: serverQa.coveragePercent + "%" }} /></div>
+            <span className="qa-status">Status: {serverQa.status.replaceAll("_", " ")}</span>
+            {serverQa.missingSegmentIds.length > 0 && <span className="qa-finding">Missing: {serverQa.missingSegmentIds.join(", ")}</span>}
+            {serverQa.pendingSegmentIds.length > 0 && <span className="qa-finding">Still uploading: {serverQa.pendingSegmentIds.join(", ")}</span>}
+            {serverQa.retakeSegmentIds.length > 0 && <span className="qa-finding">Retake required: {serverQa.retakeSegmentIds.join(", ")}</span>}
+            {serverQa.duplicateSegmentIds.length > 0 && <span className="qa-finding">Duplicate uploaded segments: {serverQa.duplicateSegmentIds.join(", ")}</span>}
+            {qaError && <div className="error-message" role="alert">{qaError}</div>}
+          </div>}
+          {qaError && !serverQa && <div className="upload-card"><div className="error-message" role="alert">The server completeness report could not be loaded: {qaError}</div></div>}
           {cognitoConfigured && pendingUploads.length > 0 && <div className="upload-card recovery-card">
             <div><strong>Interrupted uploads saved on this device</strong><p className="muted">These audio copies belong to the signed-in account and can be resumed without recording again.</p></div>
             {pendingUploads.map((item) => <div className="pending-upload-row" key={item.assetId}>

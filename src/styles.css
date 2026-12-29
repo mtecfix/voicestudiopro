@@ -198,3 +198,11 @@ input[type="radio"],input[type="checkbox"] { accent-color:#25836a;width:16px;hei
   .pending-upload-row { align-items: flex-start; flex-direction: column; }
   .pending-upload-actions { justify-content: flex-start; }
 }
+
+
+.qa-card { gap: 9px; }
+.qa-summary { display: flex; align-items: baseline; gap: 10px; }
+.qa-summary b { color: #23765f; font-size: 22px; font-variant-numeric: tabular-nums; }
+.qa-summary span, .qa-status, .qa-finding { color: #6f7e8c; font-size: 10px; line-height: 1.5; }
+.qa-status { font-weight: 750; color: #416d5a; }
+.qa-finding { display: block; color: #8a5c24; }

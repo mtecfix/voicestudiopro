@@ -42,10 +42,11 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 - PR #7 adds scheduled recovery for stale upload completions; PR #10 adds stale cancellation recovery. Both remain separate review branches until merged.
 - PR #11 adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion.
 - PR #12 adds opt-in, user-scoped IndexedDB retention for pending audio, 24-hour expiry on next app open, a signed-in recovery panel, missing-part retry, and explicit local-copy removal. Local copies are not separately encrypted and are cleared on sign-out when browser storage is available.
-- PR #13 (this branch, stacked on PR #12) adds bounded server-side signature checks for WebM, MP4, MPEG and WAV during completion and stale-completion recovery. It does not decode or malware-scan media.
+- PR #13 adds bounded server-side signature checks for WebM, MP4, MPEG and WAV during completion and stale-completion recovery. It does not decode or malware-scan media.
+- PR #14 (this branch, stacked on PR #13) adds an authenticated four-segment completeness report and displays coverage, pending, missing, retake and duplicate segment states. It explicitly does not claim acoustic QA.
 - End-to-end checksum/integrity verification is not implemented.
 - Uploaded media is checked for size, declared content type, object metadata and a bounded 64-byte container signature. It is not decoded, malware-scanned or assessed for speech presence.
-- No asynchronous media QA, quarantine workflow or dataset coverage scoring.
+- No asynchronous decoder-backed media QA, malware scanning, speech-presence analysis or full quarantine workflow.
 - No complete retention, version-aware deletion, deletion verification or audit-event lifecycle.
 - No provider-backed voice-profile provisioning or profile-management API.
 - No video-provider job lifecycle, signed webhook processing, usage metering or cost confirmation.
@@ -56,7 +57,7 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 1. **Review the stacked PRs in dependency order.** PR #7 is the base for #10; PR #8 is the base for #9. PR #11 is stacked on #10. Merge only after reviewing each PR and its passing CI.
 2. **Validate browser-side upload recovery in a real browser.** PR #12 has unit tests for IndexedDB ownership/expiry and missing-part upload logic; add E2E coverage for page reload, signed-in account isolation, interrupted network requests, expired URLs, consent revocation and discard behavior.
 4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
-5. **Complete media integrity and inspection.** Add server-verified checksums, media decoding/format validation, quarantine and asynchronous dataset QA.
+5. **Complete decoder-backed media inspection.** Add bounded decoding, duration/codec/sample-rate/channel extraction, malware controls, quarantine and asynchronous acoustic QA. The current signature and completeness checks are preliminary only.
 6. **Complete consent revocation, retention, deletion and audit evidence.**
 7. **Only then implement provider-neutral voice profiles and approved provider integrations**, followed by video jobs, metering and production operations.
 
@@ -89,6 +90,7 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 - [Monitoring and recovery](docs/MONITORING_AND_RECOVERY.md)
 - [Browser upload recovery](docs/UPLOAD_RECOVERY.md)
 - [Implementation PR plan and external gates](docs/IMPLEMENTATION_PR_PLAN.md)
+- [Decoder runtime decision](docs/DECODER_RUNTIME_DECISION.md)
 - [Development roadmap](docs/DEVELOPMENT_ROADMAP.md)
 
 ```bash
