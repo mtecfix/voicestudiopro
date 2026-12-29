@@ -16,6 +16,8 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("Handler: backend.app.reconcile_handler", TEMPLATE)
         self.assertIn("Schedule: rate(5 minutes)", TEMPLATE)
         self.assertIn("- s3:AbortMultipartUpload", TEMPLATE)
+        self.assertIn("- s3:ListBucket", TEMPLATE)
+        self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
     def test_old_object_versions_expire(self):
         self.assertIn("NoncurrentVersionExpiration", TEMPLATE)
