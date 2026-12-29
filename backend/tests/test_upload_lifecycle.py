@@ -30,6 +30,44 @@ class UploadLifecycleTests(unittest.TestCase):
     def state(self):
         return self.table.items[KEY]["state"]
 
+    def test_supported_audio_container_signatures(self):
+        self.assertTrue(app.validate_media_signature("audio/webm", b"\\x1a\\x45\\xdf\\xa3" + b"\\x00" * 8))
+        self.assertTrue(app.validate_media_signature("audio/mp4", b"\\x00\\x00\\x00\\x18ftypisom"))
+        self.assertTrue(app.validate_media_signature("audio/mpeg", b"ID3\\x04\\x00\\x00"))
+        self.assertTrue(app.validate_media_signature("audio/mpeg", b"\\xff\\xfb\\x90\\x64"))
+        self.assertTrue(app.validate_media_signature("audio/wav", b"RIFF\\x24\\x00\\x00\\x00WAVEfmt "))
+        self.assertTrue(app.validate_media_signature("audio/x-wav", b"RF64\\xff\\xff\\xff\\xffWAVE"))
+        self.assertFalse(app.validate_media_signature("audio/webm", b"not a media file"))
+        self.assertFalse(app.validate_media_signature("audio/mp4", b"\\x00\\x00\\x00\\x18free"))
+
+    def test_completion_rejects_mismatched_container_signature(self):
+        self.s3.media_header = b"not an audio container"
+        status, payload = self.call(COMPLETE)
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"]["code"], "MEDIA_SIGNATURE_MISMATCH")
+        self.assertEqual(self.state(), "REJECTED_FORMAT")
+        self.assertEqual(self.s3.last_get_range, "bytes=0-63")
+
+    def test_stale_completion_recovery_also_checks_media_signature(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.media_header = b"not an audio container"
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "REJECTED_FORMAT")
+
+    def test_transient_media_header_read_error_leaves_completion_for_retry(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.errors["get"] = ClientError("InternalError")
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.state(), "COMPLETING")
+
     def test_resume_returns_fresh_urls_only_for_missing_parts(self):
         self.table.items[KEY]["partCount"] = 3
         self.s3.parts = [
