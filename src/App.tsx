@@ -362,7 +362,7 @@ export default function App() {
     if (!accessToken || recoveringAssetId) return;
     setRecoveringAssetId(record.assetId);
     try {
-      await fetch(import.meta.env.VITE_API_BASE_URL.replace(/\\/+$/, "") +
+      await fetch(import.meta.env.VITE_API_BASE_URL.replace(/\/+$/, "") +
         `/recording-sessions/${encodeURIComponent(record.sessionId)}/assets/${encodeURIComponent(record.assetId)}/cancel`, {
         method: "POST",
         headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
