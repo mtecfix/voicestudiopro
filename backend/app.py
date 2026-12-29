@@ -72,7 +72,7 @@ def reconcile_handler(event, context):
 
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
     scan_args = {
-        "FilterExpression": Attr("entityType").eq("ASSET") & Attr("state").eq("COMPLETING"),
+        "FilterExpression": Attr("entityType").eq("ASSET") & Attr("state").is_in(["COMPLETING", "CANCELING"]),
         "ProjectionExpression": "pk, sk, assetId, sessionId, objectKey, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
         "ExpressionAttributeNames": {"#state": "state"},
     }
@@ -82,7 +82,7 @@ def reconcile_handler(event, context):
     while True:
         page = table.scan(**scan_args)
         for asset in page.get("Items", []):
-            if asset.get("state") != "COMPLETING":
+            if asset.get("state") not in {"COMPLETING", "CANCELING"}:
                 continue
             try:
                 updated_at = datetime.fromisoformat(str(asset.get("updatedAt", "")).replace("Z", "+00:00"))
@@ -102,6 +102,38 @@ def reconcile_handler(event, context):
             object_exists = any(
                 item.get("Key") == object_key for item in listing.get("Contents", [])
             )
+
+            if asset.get("state") == "CANCELING":
+                try:
+                    if object_exists:
+                        head = s3.head_object(Bucket=bucket, Key=object_key)
+                        if head.get("VersionId"):
+                            s3.delete_object(Bucket=bucket, Key=object_key, VersionId=head["VersionId"])
+                        else:
+                            s3.delete_object(Bucket=bucket, Key=object_key)
+                    else:
+                        s3.abort_multipart_upload(
+                            Bucket=bucket, Key=object_key, UploadId=asset["uploadId"]
+                        )
+                except Exception as exc:
+                    if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
+                        failed += 1
+                        continue
+                try:
+                    table.update_item(
+                        Key={"pk": asset["pk"], "sk": asset["sk"]},
+                        UpdateExpression="SET #state = :target, updatedAt = :updated REMOVE expiresIn",
+                        ConditionExpression="#state = :canceling",
+                        ExpressionAttributeNames={"#state": "state"},
+                        ExpressionAttributeValues={
+                            ":target": "CANCELED", ":canceling": "CANCELING", ":updated": now()
+                        },
+                    )
+                    recovered += 1
+                except Exception as exc:
+                    if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                        raise
+                continue
             if not object_exists:
                 try:
                     s3.abort_multipart_upload(

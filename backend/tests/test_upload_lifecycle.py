@@ -69,6 +69,41 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.call(COMPLETE, session=OTHER_SESSION)[0], 404)
         self.assertEqual(self.state(), "UPLOAD_PENDING")
 
+    def test_stale_cancellation_without_object_aborts_and_marks_canceled(self):
+        self.table.items[KEY]["state"] = "CANCELING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.object_exists = False
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CANCELED")
+        self.assertEqual(self.s3.aborted, ["up-1"])
+
+    def test_stale_cancellation_accepts_already_aborted_upload(self):
+        self.table.items[KEY]["state"] = "CANCELING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.object_exists = False
+        self.s3.aborted = ["up-1"]
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CANCELED")
+
+    def test_stale_cancellation_deletes_unexpected_completed_object(self):
+        self.table.items[KEY]["state"] = "CANCELING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CANCELED")
+        self.assertEqual(self.s3.deleted, [("raw/key", "version-1")])
+
+    def test_transient_cancellation_abort_error_leaves_item_for_retry(self):
+        self.table.items[KEY]["state"] = "CANCELING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.object_exists = False
+        self.s3.errors["abort"] = ClientError("InternalError")
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.state(), "CANCELING")
+
     def test_stale_completion_with_completed_object_is_recovered(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
