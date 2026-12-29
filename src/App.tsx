@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AuthScreen from "./components/AuthScreen";
-import { cognitoConfigured, restoreAccessToken, signOutUser } from "./lib/cognito";
+import { cognitoConfigured, getAuthenticatedUserId, restoreAccessToken, signOutUser } from "./lib/cognito";
 import { completeAudioUpload, createConsentRecord, createRecordingSession, createUploadIntent, uploadAudioBlob } from "./lib/recordingApi";
+import { resumePendingUpload } from "./lib/uploadRecovery";
+import { clearPendingUploads, deletePendingUpload, listPendingUploads, savePendingUpload, PENDING_UPLOAD_TTL_MS, type PendingUploadRecord } from "./lib/pendingUploadStore";
 import { analyzeAudioBlob, getAudioQualityFindings, type AudioQualityMetrics } from "./lib/audioQuality";
 import {
   ArrowLeft, ArrowRight, AudioLines, Check, CheckCircle2, CircleHelp,
@@ -47,6 +49,10 @@ export default function App() {
   const [step, setStep] = useState<Step>("consent");
   const [authReady, setAuthReady] = useState(!cognitoConfigured);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
+  const [pendingUploads, setPendingUploads] = useState<PendingUploadRecord[]>([]);
+  const [recoveryEnabled, setRecoveryEnabled] = useState(false);
+  const [recoveringAssetId, setRecoveringAssetId] = useState<string | null>(null);
   const [consentId, setConsentId] = useState<string | null>(null);
   const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
   const [consentBusy, setConsentBusy] = useState(false);
@@ -82,10 +88,36 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    if (!accessToken) {
+      setOwnerId(null);
+      setPendingUploads([]);
+      return;
+    }
+    let active = true;
+    getAuthenticatedUserId().then((id) => {
+      if (active) setOwnerId(id);
+    });
+    return () => { active = false; };
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!ownerId) return;
+    let active = true;
+    listPendingUploads(ownerId).then((items) => {
+      if (active) setPendingUploads(items);
+    }).catch((error) => {
+      if (active) setUploadError(error instanceof Error ? error.message : "Local upload recovery could not be read.");
+    });
+    return () => { active = false; };
+  }, [ownerId]);
+
   async function handleSignOut() {
     try {
       await signOutUser();
+      if (ownerId) await clearPendingUploads(ownerId).catch(() => undefined);
     } finally {
+      if (ownerId) await clearPendingUploads(ownerId).catch(() => undefined);
       if (timerRef.current) window.clearInterval(timerRef.current);
       timerRef.current = null;
       if (recorderRef.current?.state === "recording") { recorderRef.current.onstop = null; recorderRef.current.stop(); }
@@ -279,6 +311,60 @@ export default function App() {
     setNotice(uploadState === "complete" ? "Session manifest exported. Audio segments are stored in private S3." : "Session manifest exported. Audio files remain in this browser session.");
   }
 
+  async function refreshPendingUploads() {
+    if (!ownerId) return;
+    const items = await listPendingUploads(ownerId);
+    setPendingUploads(items);
+  }
+
+  async function resumeSavedUpload(record: PendingUploadRecord) {
+    if (!accessToken || !ownerId || recoveringAssetId) return;
+    setRecoveringAssetId(record.assetId);
+    setUploadState("uploading");
+    setUploadProgress(0);
+    setUploadError("");
+    try {
+      await resumePendingUpload(
+        import.meta.env.VITE_API_BASE_URL,
+        accessToken,
+        record,
+        (uploadedBytes) => {
+          setUploadProgress(Math.min(99, Math.round((uploadedBytes / Math.max(1, record.blob.size)) * 100)));
+        },
+      );
+      await refreshPendingUploads();
+      setUploadProgress(100);
+      setUploadState("complete");
+      setNotice("The interrupted upload was resumed and completed. Its temporary browser copy was removed.");
+    } catch (error) {
+      setUploadState("error");
+      setUploadError(error instanceof Error ? error.message : "The saved upload could not be resumed.");
+    } finally {
+      setRecoveringAssetId(null);
+    }
+  }
+
+  async function discardSavedUpload(record: PendingUploadRecord) {
+    if (!accessToken || recoveringAssetId) return;
+    setRecoveringAssetId(record.assetId);
+    try {
+      await fetch(import.meta.env.VITE_API_BASE_URL.replace(/\/+$/, "") +
+        `/recording-sessions/${encodeURIComponent(record.sessionId)}/assets/${encodeURIComponent(record.assetId)}/cancel`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+        body: "{}",
+      });
+    } catch {
+      // The local audio is still removed at the user's request. The server's
+      // incomplete-multipart lifecycle rule remains the fallback cleanup.
+    } finally {
+      await deletePendingUpload(record.assetId).catch(() => undefined);
+      await refreshPendingUploads().catch(() => undefined);
+      setRecoveringAssetId(null);
+      setNotice("The saved browser audio copy was removed. Any unfinished server upload is subject to the bucket's incomplete-upload cleanup policy.");
+    }
+  }
+
   async function uploadSessionAudio() {
     if (!cognitoConfigured || !accessToken || !recordingSessionId || uploadState === "uploading") return;
     setUploadState("uploading");
@@ -293,21 +379,42 @@ export default function App() {
           return result.blob();
         });
         const contentType = blob.type || "audio/webm";
+        const segmentId = "segment-" + String(Number(index) + 1).padStart(2, "0");
         const intent = await createUploadIntent(import.meta.env.VITE_API_BASE_URL, accessToken, recordingSessionId, {
           contentType,
           expectedSizeBytes: blob.size,
-          segmentId: "segment-" + String(Number(index) + 1).padStart(2, "0"),
+          segmentId,
         });
+        if (recoveryEnabled) {
+          if (!ownerId) throw new Error("Could not verify the signed-in account for local recovery. Sign in again or turn off local recovery.");
+          const createdAt = Date.now();
+          await savePendingUpload({
+            assetId: intent.assetId,
+            sessionId: recordingSessionId,
+            ownerId,
+            segmentId,
+            contentType,
+            partSizeBytes: intent.partSizeBytes,
+            blob,
+            createdAt,
+            expiresAt: createdAt + PENDING_UPLOAD_TTL_MS,
+          });
+          await refreshPendingUploads();
+        }
         const parts = await uploadAudioBlob(intent, blob, (partBytes, totalBytes) => {
           const overall = ((uploaded + partBytes / totalBytes) / entries.length) * 100;
           setUploadProgress(Math.min(99, Math.round(overall)));
         });
         await completeAudioUpload(import.meta.env.VITE_API_BASE_URL, accessToken, recordingSessionId, intent.assetId, parts);
+        if (recoveryEnabled) {
+          await deletePendingUpload(intent.assetId);
+          await refreshPendingUploads();
+        }
         uploaded += 1;
         setUploadProgress(Math.round((uploaded / entries.length) * 100));
       }
       setUploadState("complete");
-      setNotice("Audio segments uploaded to your private S3 storage. Audio QA has not run yet.");
+      setNotice("Audio segments uploaded to your private S3 storage. Temporary recovery copies were removed. Audio QA has not run yet.");
     } catch (error) {
       setUploadState("error");
       setUploadError(error instanceof Error ? error.message : "Secure upload failed.");
@@ -357,6 +464,19 @@ export default function App() {
             <div><div className="eyebrow">YOUR VOICE WORKSPACE</div><h2>{step === "consent" ? "Before we begin" : step === "setup" ? "Set up your microphone" : step === "record" ? "Guided voice capture" : "Review your recordings"}</h2></div>
             <div className="session-tag"><span className="live-dot" /> SESSION IN PROGRESS</div>
           </div>
+          {cognitoConfigured && pendingUploads.length > 0 && <div className="upload-card recovery-card">
+            <div><strong>Interrupted uploads saved on this device</strong><p className="muted">These audio copies belong to the signed-in account and can be resumed without recording again.</p></div>
+            {pendingUploads.map((item) => <div className="pending-upload-row" key={item.assetId}>
+              <div><b>{item.segmentId}</b><small>{(item.blob.size / (1024 * 1024)).toFixed(1)} MiB · expires {new Date(item.expiresAt).toLocaleString()}</small></div>
+              <div className="pending-upload-actions">
+                <button className="secondary-button compact" disabled={Boolean(recoveringAssetId)} onClick={() => { void resumeSavedUpload(item); }}>{recoveringAssetId === item.assetId ? "Resuming…" : "Resume upload"}</button>
+                <button className="text-button" disabled={Boolean(recoveringAssetId)} onClick={() => { void discardSavedUpload(item); }}>Remove local copy</button>
+              </div>
+            </div>)}
+            {uploadState === "uploading" && <div className="upload-track"><span style={{ width: uploadProgress + "%" }} /></div>}
+            {uploadState === "uploading" && <span className="upload-caption">{uploadProgress}% uploaded</span>}
+            {uploadError && <div className="error-message" role="alert">{uploadError}</div>}
+          </div>}
 
           {step === "consent" && <div className="panel consent-panel">
             <div className="panel-icon"><ShieldCheck size={23} /></div>
@@ -404,7 +524,12 @@ export default function App() {
             <div className="notice-box"><UploadCloud size={19} /><div><strong>Next: server-side media validation</strong><p>Uploaded objects receive size and metadata checks. Media decoding, checksum verification, and asynchronous QA are not connected yet.</p></div></div>
             {cognitoConfigured && <div className="upload-card">
               <div><strong>Secure audio upload</strong><p className="muted">Upload captured segments to your private S3 bucket using short-lived multipart URLs.</p></div>
-              {uploadState === "complete" ? <div className="clip-status"><CheckCircle2 size={17} /> Upload complete</div> : <button className="secondary-button" disabled={!recordingSessionId || completed === 0 || uploadState === "uploading"} onClick={() => { void uploadSessionAudio(); }}>{uploadState === "uploading" ? "Uploading…" : "Upload captured audio"} <UploadCloud size={16} /></button>}
+              <label className="recovery-choice">
+                <input type="checkbox" checked={recoveryEnabled} onChange={(event) => setRecoveryEnabled(event.target.checked)} disabled={uploadState === "uploading"} />
+                <span><strong>Enable temporary upload recovery</strong><small>Keep a browser-local audio copy so an interrupted upload can resume after refresh. Copies are removed after successful upload or expire after 24 hours (purged when the app next opens). IndexedDB data is not separately encrypted; use only on a trusted device.</small></span>
+              </label>
+              {uploadState === "complete" && <div className="clip-status"><CheckCircle2 size={17} /> Upload complete</div>}
+              {uploadState !== "complete" && <button className="secondary-button" disabled={!recordingSessionId || completed === 0 || uploadState === "uploading"} onClick={() => { void uploadSessionAudio(); }}>{uploadState === "uploading" ? "Uploading…" : "Upload captured audio"} <UploadCloud size={16} /></button>}
               {uploadState === "uploading" && <div className="upload-track"><span style={{ width: uploadProgress + "%" }} /></div>}
               {uploadState === "uploading" && <span className="upload-caption">{uploadProgress}% uploaded</span>}
               {uploadError && <div className="error-message" role="alert">{uploadError}</div>}

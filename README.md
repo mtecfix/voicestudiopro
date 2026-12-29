@@ -40,7 +40,8 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 - Browser E2E and frontend unit-test suites are implemented in open PRs #8 and #9; they are not part of `main` until merged.
 - No live AWS deployment or verified end-to-end Cognito/S3 environment test.
 - PR #7 adds scheduled recovery for stale upload completions; PR #10 adds stale cancellation recovery. Both remain separate review branches until merged.
-- PR #11 (this branch, stacked on PR #10) adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion. Browser persistence of the original audio Blob and a user-facing resume workflow are still incomplete.
+- PR #11 adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion.
+- PR #12 (this branch, stacked on PR #11) adds opt-in, user-scoped IndexedDB retention for pending audio, 24-hour expiry on next app open, a signed-in recovery panel, missing-part retry, and explicit local-copy removal. Local copies are not separately encrypted and are cleared on sign-out when browser storage is available.
 - End-to-end checksum/integrity verification is not implemented.
 - Uploaded media is checked for size, declared content type and object metadata only. It is not decoded, malware-scanned or assessed for speech presence.
 - No asynchronous media QA, quarantine workflow or dataset coverage scoring.
@@ -52,8 +53,7 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 ### Immediate next steps
 
 1. **Review the stacked PRs in dependency order.** PR #7 is the base for #10; PR #8 is the base for #9. PR #11 is stacked on #10. Merge only after reviewing each PR and its passing CI.
-2. **Finish browser-side upload recovery.** Retain the original Blob in a user-controlled, short-lived browser store, recover the session/asset after reload, call the resume endpoint, upload only missing parts, and provide an explicit clear/discard action. Do not persist audio without clear disclosure and retention limits.
-3. **Add browser upload recovery tests.** Cover interrupted network requests, expired presigned URLs, refresh/retry, consent revocation and discard behavior.
+2. **Validate browser-side upload recovery in a real browser.** PR #12 has unit tests for IndexedDB ownership/expiry and missing-part upload logic; add E2E coverage for page reload, signed-in account isolation, interrupted network requests, expired URLs, consent revocation and discard behavior.
 4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
 5. **Complete media integrity and inspection.** Add server-verified checksums, media decoding/format validation, quarantine and asynchronous dataset QA.
 6. **Complete consent revocation, retention, deletion and audit evidence.**
@@ -68,7 +68,7 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 - Do not deploy production infrastructure, use live provider credentials/traffic, incur paid provider usage, merge unreviewed changes or launch publicly without explicit human approval.
 - Treat consent as a required authorization boundary. Never implement non-consensual cloning, impersonation, deception or provider-safeguard bypasses.
 
-**Current gate:** review the stacked upload-reliability and test PRs in dependency order, finish browser-side resume/persistence with privacy controls, and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
+**Current gate:** review the stacked upload-reliability and test PRs in dependency order, validate the new browser recovery flow in E2E tests, and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
 
 ## Documentation
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
@@ -86,6 +86,8 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 - [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
 - [Deployment guide](docs/DEPLOYMENT_GUIDE.md)
 - [Monitoring and recovery](docs/MONITORING_AND_RECOVERY.md)
+- [Browser upload recovery](docs/UPLOAD_RECOVERY.md)
+- [Implementation PR plan and external gates](docs/IMPLEMENTATION_PR_PLAN.md)
 - [Development roadmap](docs/DEVELOPMENT_ROADMAP.md)
 
 ```bash
