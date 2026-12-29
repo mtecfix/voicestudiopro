@@ -30,19 +30,15 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 - Resolve each object to its owner/session/asset record using the exact raw/{owner}/{session}/{asset} key.
 - Re-check consent, object version, metadata and state before decoding.
 - Extract duration, codec, sample rate and channels under strict resource limits.
-- Prevent any downstream profile/provider workflow from consuming an asset until inspection is complete.
-- Add event replay, duplicate-event, malformed media, DLQ and least-privilege IAM tests.
-
-**Exit:** every completed upload enters a durable, decoder-backed inspection state; duplicate or early S3 events cannot corrupt the asset lifecycle.
-
-### PR #15 — Dataset QA and retake guidance
-- Add bounded decoding and authoritative duration, codec, sample-rate and channel extraction.
 - Enforce per-asset byte, duration, stream-count and decode-time limits.
 - Run decoding in an isolated runtime; never decode untrusted uploads in the public API Lambda.
 - Produce compact QA metadata only; never log or persist raw waveforms/transcripts by default.
-- Add malformed/truncated/container-bomb fixtures and timeout/resource-limit tests.
+- Prevent any downstream profile/provider workflow from consuming an asset until inspection is complete.
+- Add event replay, duplicate-event, malformed media, DLQ and least-privilege IAM tests.
 
 **Decision needed before implementation:** select the decoder runtime (container-based Fargate task, managed MediaConvert workflow, or an approved Lambda layer), target AWS region, expected throughput, and monthly cost ceiling. A header-only parser is not a substitute for this PR.
+
+**Exit:** every completed upload enters a durable, decoder-backed inspection state; duplicate or early S3 events cannot corrupt the asset lifecycle.
 
 ### PR #15 — Dataset QA and retake guidance
 - Aggregate per-asset technical QA and required-segment coverage.
