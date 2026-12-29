@@ -70,7 +70,7 @@ def validate_media_signature(content_type, header):
     if not isinstance(header, (bytes, bytearray)):
         return False
     if media_type == "audio/webm":
-        return header.startswith(b"\\x1a\\x45\\xdf\\xa3")
+        return header.startswith(b"\x1a\x45\xdf\xa3")
     if media_type == "audio/mp4":
         return len(header) >= 12 and header[4:8] == b"ftyp"
     if media_type == "audio/mpeg":
