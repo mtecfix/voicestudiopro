@@ -39,9 +39,17 @@ class FakeTable:
         expected = ExpressionAttributeValues[ConditionExpression.split("= ")[1]]
         if not item or item["state"] != expected:
             raise ClientError("ConditionalCheckFailedException")
-        new = [v for k, v in ExpressionAttributeValues.items()
-               if k not in (ConditionExpression.split("= ")[1], ":updated", ":size")]
-        item["state"] = new[0]
+        item["state"] = ExpressionAttributeValues.get(":target", ExpressionAttributeValues.get(":state",
+                            ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":completing", item["state"]))))
+        if ":updated" in ExpressionAttributeValues:
+            item["updatedAt"] = ExpressionAttributeValues[":updated"]
+        if ":size" in ExpressionAttributeValues:
+            item["actualSizeBytes"] = ExpressionAttributeValues[":size"]
+        if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
+            item.pop("expiresIn", None)
+
+    def scan(self, **kwargs):
+        return {"Items": [copy.deepcopy(item) for item in self.items.values()]}
 
     def query(self, **kwargs):
         self.queries.append(dict(kwargs))
