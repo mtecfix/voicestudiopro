@@ -298,13 +298,21 @@ def handler(event, context):
                 # A retry after S3 abort but before the DynamoDB state update is safe.
                 if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
                     raise
-            table.update_item(
-                Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                UpdateExpression="SET #state = :canceled, updatedAt = :updated REMOVE expiresIn",
-                ConditionExpression="#state = :canceling",
-                ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":canceled": "CANCELED", ":canceling": "CANCELING", ":updated": now()},
-            )
+            try:
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :canceled, updatedAt = :updated REMOVE expiresIn",
+                    ConditionExpression="#state = :canceling",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":canceled": "CANCELED", ":canceling": "CANCELING", ":updated": now()},
+                )
+            except Exception as exc:
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+                # An overlapping cancel request may have finished first; that is still success.
+                latest = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"}, ConsistentRead=True).get("Item")
+                if not latest or latest.get("state") != "CANCELED":
+                    raise
             return response(200, {"assetId": asset_id, "state": "CANCELED"})
 
         if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets/{assetId}/complete":
