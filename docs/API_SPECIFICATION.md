@@ -9,7 +9,8 @@ Base path: /v1. All routes require a valid Cognito JWT unless explicitly documen
 | GET | /recording-sessions/{sessionId} | Read status |
 | PATCH | /recording-sessions/{sessionId} | Update allowed metadata |
 | POST | /recording-sessions/{sessionId}/assets | Create upload intent |
-| POST | /recording-sessions/{sessionId}/assets/{assetId}/resume | Refresh URLs for missing parts |\n| POST | /recording-sessions/{sessionId}/assets/{assetId}/complete | Complete upload |
+| POST | /recording-sessions/{sessionId}/assets/{assetId}/resume | Refresh URLs for missing parts |
+| POST | /recording-sessions/{sessionId}/assets/{assetId}/complete | Complete upload |
 | POST | /recording-sessions/{sessionId}/qa | Start/re-run QA |
 | GET | /recording-sessions/{sessionId}/qa | Read QA report |
 
