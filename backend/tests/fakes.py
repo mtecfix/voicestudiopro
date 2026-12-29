@@ -59,6 +59,7 @@ class FakeTable:
 class FakeS3:
     def __init__(self):
         self.aborted, self.completed, self.deleted, self.errors, self.on_abort = [], [], [], {}, None
+        self.object_exists = True
 
     def _maybe_fail(self, name):
         if name in self.errors:
@@ -76,6 +77,11 @@ class FakeS3:
     def complete_multipart_upload(self, **kwargs):
         self._maybe_fail("complete")
         self.completed.append(kwargs["UploadId"])
+
+    def list_objects_v2(self, **kwargs):
+        if not self.object_exists:
+            return {"Contents": []}
+        return {"Contents": [{"Key": kwargs["Prefix"]}]}
 
     def delete_object(self, **kwargs):
         self.deleted.append((kwargs["Key"], kwargs.get("VersionId")))
