@@ -39,8 +39,18 @@ function withStore<T>(
 ): Promise<T> {
   return openDatabase().then((database) => new Promise<T>((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, mode);
-    operation(transaction.objectStore(STORE_NAME), resolve, reject);
-    transaction.oncomplete = () => database.close();
+    let result: T;
+    let resultReady = false;
+    const setResult = (value: T) => {
+      result = value;
+      resultReady = true;
+    };
+    operation(transaction.objectStore(STORE_NAME), setResult, reject);
+    transaction.oncomplete = () => {
+      database.close();
+      if (resultReady) resolve(result);
+      else reject(new Error("Local upload recovery transaction completed without a result."));
+    };
     transaction.onerror = () => {
       database.close();
       reject(transaction.error ?? new Error("Local upload recovery storage failed."));
