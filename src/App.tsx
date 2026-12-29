@@ -328,7 +328,7 @@ export default function App() {
         import.meta.env.VITE_API_BASE_URL,
         accessToken,
         record,
-        (uploadedBytes, totalBytes) => {
+        (uploadedBytes) => {
           setUploadProgress(Math.min(99, Math.round((uploadedBytes / Math.max(1, totalBytes)) * 100)));
         },
       );
