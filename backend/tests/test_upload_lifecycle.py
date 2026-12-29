@@ -82,7 +82,7 @@ class UploadLifecycleTests(unittest.TestCase):
     def test_stale_completion_without_object_is_aborted_and_failed(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
-        self.s3.errors["head"] = ClientError("NoSuchKey")
+        self.s3.object_exists = False
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "FAILED_COMPLETION")
