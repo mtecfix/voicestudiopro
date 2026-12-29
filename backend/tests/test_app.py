@@ -1,0 +1,229 @@
+import json
+import os
+import sys
+import unittest
+
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+os.environ.setdefault("TABLE_NAME", "voice-studio-test-table")
+os.environ.setdefault("MEDIA_BUCKET", "voice-studio-test-bucket")
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import app
+
+
+class RequestParsingTests(unittest.TestCase):
+    def test_parse_json_object(self):
+        self.assertEqual(app.parse_body({"body": '{"hello":"world"}'}), {"hello": "world"})
+
+    def test_reject_non_object_json(self):
+        with self.assertRaises(ValueError):
+            app.parse_body({"body": '["not","an","object"]'})
+
+    def test_reject_malformed_json(self):
+        with self.assertRaises(ValueError):
+            app.parse_body({"body": "{"})
+
+    def test_extract_verified_subject(self):
+        event = {
+            "requestContext": {
+                "authorizer": {"jwt": {"claims": {"sub": "user-123"}}}
+            }
+        }
+        self.assertEqual(app.user_id(event), "user-123")
+
+    def test_missing_subject_is_rejected(self):
+        with self.assertRaises(PermissionError):
+            app.user_id({"requestContext": {}})
+
+    def test_response_is_non_cacheable_json(self):
+        result = app.response(201, {"state": "CREATED"})
+        self.assertEqual(result["statusCode"], 201)
+        self.assertEqual(result["headers"]["cache-control"], "no-store")
+        self.assertEqual(json.loads(result["body"]), {"state": "CREATED"})
+
+
+class UploadedObjectValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.asset = {"expectedSizeBytes": 4096, "contentType": "audio/webm;codecs=opus"}
+
+    def head(self, **overrides):
+        value = {
+            "ContentLength": 4096,
+            "ContentType": "audio/webm",
+            "Metadata": {"session-id": "session-1", "asset-id": "asset-1"},
+        }
+        value.update(overrides)
+        return value
+
+    def test_accepts_matching_size_type_and_object_metadata(self):
+        self.assertIsNone(app.validate_uploaded_object(
+            self.head(), self.asset, "session-1", "asset-1"
+        ))
+
+    def test_rejects_size_mismatch(self):
+        self.assertEqual(app.validate_uploaded_object(
+            self.head(ContentLength=4095), self.asset, "session-1", "asset-1"
+        ), "MEDIA_SIZE_MISMATCH")
+
+    def test_rejects_content_type_mismatch(self):
+        self.assertEqual(app.validate_uploaded_object(
+            self.head(ContentType="audio/mpeg"), self.asset, "session-1", "asset-1"
+        ), "MEDIA_METADATA_MISMATCH")
+
+    def test_rejects_object_metadata_mismatch(self):
+        self.assertEqual(app.validate_uploaded_object(
+            self.head(Metadata={"session-id": "other", "asset-id": "asset-1"}),
+            self.asset, "session-1", "asset-1"
+        ), "MEDIA_METADATA_MISMATCH")
+
+
+class ConsentValidationTests(unittest.TestCase):
+    def consent_event(self, purposes):
+        return {
+            "routeKey": "POST /consent-records",
+            "requestContext": {
+                "http": {"method": "POST"},
+                "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
+            },
+            "body": json.dumps({
+                "speakerType": "own_voice",
+                "termsVersion": "voice-consent-1",
+                "purposes": purposes,
+                "authorizationConfirmed": True,
+            }),
+        }
+
+    def test_consent_record_rejects_unknown_purpose(self):
+        result = app.handler(self.consent_event(["record_everything"]), None)
+        self.assertEqual(result["statusCode"], 400)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "INVALID_PURPOSES")
+
+    def test_consent_record_rejects_non_string_purpose(self):
+        result = app.handler(self.consent_event([{}]), None)
+        self.assertEqual(result["statusCode"], 400)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "INVALID_PURPOSES")
+
+
+class ConsentEndpointTests(unittest.TestCase):
+    def event(self, route, body, path_parameters=None):
+        return {
+            "routeKey": route,
+            "pathParameters": path_parameters or {},
+            "requestContext": {
+                "http": {"method": "POST"},
+                "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
+            },
+            "body": json.dumps(body),
+        }
+
+    def test_create_consent_record_persists_user_scoped_versioned_record(self):
+        from unittest.mock import patch
+        with patch.object(app.table, "put_item") as put_item:
+            result = app.handler(self.event(
+                "POST /consent-records",
+                {
+                    "speakerType": "own_voice",
+                    "termsVersion": "voice-consent-1",
+                    "purposes": ["recording_capture"],
+                    "authorizationConfirmed": True,
+                },
+            ), None)
+        self.assertEqual(result["statusCode"], 201)
+        payload = json.loads(result["body"])
+        self.assertEqual(payload["state"], "ACTIVE")
+        self.assertEqual(payload["schemaVersion"], 1)
+        item = put_item.call_args.kwargs["Item"]
+        self.assertEqual(item["pk"], "USER#test-user")
+        self.assertEqual(item["purposes"], ["recording_capture"])
+
+    def test_session_creation_rejects_missing_consent_record(self):
+        from unittest.mock import patch
+        import uuid
+        consent_id = str(uuid.uuid4())
+        with patch.object(app.table, "get_item", return_value={}):
+            result = app.handler(self.event(
+                "POST /recording-sessions",
+                {
+                    "consentId": consent_id,
+                    "speakerType": "own_voice",
+                    "authorizationConfirmed": True,
+                },
+            ), None)
+        self.assertEqual(result["statusCode"], 403)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_NOT_VALID")
+
+    def test_session_creation_rejects_revoked_consent(self):
+        from unittest.mock import patch
+        import uuid
+        consent_id = str(uuid.uuid4())
+        consent = {"state": "ACTIVE", "speakerType": "own_voice", "purposes": ["recording_capture"]}
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": consent},
+            {"Item": {"revokedAt": "2026-12-28T00:00:00+00:00"}},
+        ]):
+            result = app.handler(self.event(
+                "POST /recording-sessions",
+                {
+                    "consentId": consent_id,
+                    "speakerType": "own_voice",
+                    "authorizationConfirmed": True,
+                },
+            ), None)
+        self.assertEqual(result["statusCode"], 403)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
+
+    def test_upload_intent_rejects_revoked_consent(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        session = {"consentId": str(uuid.uuid4())}
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": session},
+            {"Item": {"revokedAt": "2026-12-28T00:00:00+00:00"}},
+        ]), patch.object(app.s3, "create_multipart_upload") as create_upload:
+            result = app.handler({
+                "routeKey": "POST /recording-sessions/{sessionId}/assets",
+                "pathParameters": {"sessionId": session_id},
+                "requestContext": {
+                    "http": {"method": "POST"},
+                    "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
+                },
+                "body": json.dumps({
+                    "contentType": "audio/webm",
+                    "expectedSizeBytes": 1024,
+                    "segmentId": "segment-01",
+                }),
+            }, None)
+        self.assertEqual(result["statusCode"], 403)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
+        create_upload.assert_not_called()
+
+    def test_completed_asset_is_not_aborted_again_after_consent_revocation(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        asset_id = str(uuid.uuid4())
+        session = {"consentId": str(uuid.uuid4())}
+        asset = {
+            "sessionId": session_id,
+            "state": "UPLOADED",
+            "objectKey": "raw/user/session/asset",
+            "uploadId": "already-completed-upload",
+            "partCount": 1,
+        }
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": session},
+            {"Item": asset},
+        ]), patch.object(app.s3, "abort_multipart_upload") as abort_upload:
+            result = app.handler(self.event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/complete",
+                {"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"'}]},
+                {"sessionId": session_id, "assetId": asset_id},
+            ), None)
+        self.assertEqual(result["statusCode"], 409)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "UPLOAD_NOT_PENDING")
+        abort_upload.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

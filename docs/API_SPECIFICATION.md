@@ -49,3 +49,77 @@ Response:
 {"error":{"code":"PROFILE_NOT_AVAILABLE","message":"The selected profile cannot be used.","requestId":"opaque-request-id","retryable":false}}
 ```
 Never return stack traces, provider secrets, raw vendor payloads, private S3 keys or internal account identifiers.
+
+
+## Implemented AWS foundation routes
+
+The SAM starter currently implements these authenticated routes. The HTTP API stage is `v1`; route paths below include the stage prefix in the public URL.
+
+### Create consent record
+
+`POST /v1/consent-records`
+
+```json
+{
+  "speakerType": "own_voice",
+  "termsVersion": "voice-consent-1",
+  "purposes": ["recording_capture"],
+  "authorizationConfirmed": true
+}
+```
+
+Returns a generated opaque `consentId`, schema version and creation time. Supported purposes are `recording_capture`, `voice_profile_creation`, `ai_video_generation` and `third_party_provider_processing`. Only explicitly selected purposes are recorded. The record is stored under the authenticated user's partition and is not overwritten.
+
+### Revoke consent record
+
+`POST /v1/consent-records/{consentId}/revoke`
+
+Creates a separate revocation item; the original record is retained. Repeated revocation requests return a conflict from the conditional write. Session creation checks the revocation item using a strongly consistent read.
+
+### Create recording session
+
+`POST /v1/recording-sessions`
+
+```json
+{
+  "consentId": "opaque-consent-reference",
+  "speakerType": "own_voice",
+  "authorizationConfirmed": true
+}
+```
+
+Returns `201` with `sessionId`, `state` and `createdAt`. `speakerType` must be `own_voice` or `explicitly_authorized_speaker`.
+
+### Create multipart upload intent
+
+`POST /v1/recording-sessions/{sessionId}/assets`
+
+```json
+{
+  "contentType": "audio/webm",
+  "expectedSizeBytes": 4200000,
+  "segmentId": "segment-01"
+}
+```
+
+Returns `assetId`, `uploadId`, `partSizeBytes`, an ordered list of short-lived presigned part URLs and `expiresInSeconds`. Current supported media types are WebM, MP4, MPEG and WAV audio. Maximum declared size is 200 MiB per asset.
+
+Upload each part to its corresponding URL using HTTP PUT. Capture each response's `ETag` header exactly, including quotes.
+
+### Complete multipart upload
+
+`POST /v1/recording-sessions/{sessionId}/assets/{assetId}/complete`
+
+```json
+{
+  "parts": [
+    { "partNumber": 1, "etag": "\"etag-from-s3-response\"" }
+  ]
+}
+```
+
+Returns `200` with asset state and actual byte size after S3 completion. The backend verifies the actual byte size, normalized content type, and S3 object metadata (`session-id` and `asset-id`) against the upload intent. A size mismatch is marked `REJECTED_SIZE`; a content-type or object-metadata mismatch is marked `REJECTED_METADATA`. Rejected objects remain private in S3 and require an explicit retention/deletion workflow; this endpoint does not claim to sanitize or decode the media. This endpoint expects the complete ordered part list.
+
+### Authorization and limitations
+
+API Gateway validates the Cognito JWT. The Lambda derives the owner from the verified JWT subject and checks that the session and asset belong to that subject. Session creation now requires an owned active consent record whose speaker type matches and whose purposes include `recording_capture`; it also checks for a separately stored revocation item. Upload-intent creation and multipart completion also check revocation; completion aborts a pending multipart upload when consent has been revoked. Consent records carry a schema version, terms version, selected purpose list and explicit confirmation. This is an application-level record, not proof of identity, legal capacity, ownership, or provider authorization. The current API does not yet implement provider-specific terms, a legally reviewed consent artifact, a full audit-event stream, or automatic deletion of already uploaded assets after revocation. Do not treat it as a complete legal or production consent program.

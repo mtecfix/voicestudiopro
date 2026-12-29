@@ -1,22 +1,19 @@
 # VoiceStudio Pro
 
-A provider-neutral platform for guided voice capture, recording-quality assessment, reusable voice-profile management, and integration with AI video-generation services.
+A consent-first, provider-neutral voice capture and profile-management platform for AI video workflows.
 
-**Status:** product and architecture specification. This repository is a documentation baseline, not a deployed service or finished application.
+## Current implementation
 
-## Product intent
-VoiceStudio Pro guides a person through recording their own voice (or a voice they are explicitly authorized to use), evaluates the dataset, creates a reusable provider-backed voice profile, and makes that profile available to supported AI video workflows.
+The `feat/react-mvp-foundation` branch contains the first React + TypeScript browser prototype:
+- Explicit speaker authorization screen.
+- Microphone setup and permission handling.
+- Guided segment-based recording.
+- Local playback and retakes.
+- Session review and responsive styling.
 
-## MVP principles
-- React + TypeScript guided recording experience.
-- Explicit, versioned speaker authorization and provider-use disclosure.
-- Browser microphone calibration, segment capture and retakes.
-- Objective audio QA and dataset completeness feedback.
-- Private AWS media storage and profile lifecycle management.
-- Provider-neutral adapters for voice and video services.
-- Serverless-first AWS design; no always-on GPU in the MVP.
-- Auditable asynchronous processing, deletion and usage controls.
+## Run the prototype
 
+Requirements: Node.js 20+.
 ## Current development handoff for AI agents
 
 **Start here before making more feature changes.** The first three pull requests form a stacked change set. Their latest recorded GitHub Actions runs passed, but that is not the same as complete integration or production validation.
@@ -69,14 +66,29 @@ Continue in this order:
 - [Monitoring and recovery](docs/MONITORING_AND_RECOVERY.md)
 - [Development roadmap](docs/DEVELOPMENT_ROADMAP.md)
 
-## Proposed stack
-React/TypeScript; S3 + CloudFront; Cognito; API Gateway HTTP API; Lambda; S3 private media storage; SQS; Step Functions; DynamoDB; EventBridge; CloudWatch; Secrets Manager. Use MediaConvert or on-demand Fargate for heavier media tasks. External voice/video providers are accessed only through backend adapters.
+```bash
+npm install
+npm run dev
+```
 
-## Safety boundary
-Only use a speaker's voice with informed authorization and in accordance with provider policies. Do not support non-consensual cloning, impersonation, deception, or bypassing provider identity checks.
+Open the Vite URL in a supported browser. Microphone capture requires HTTPS or localhost and explicit browser permission.
 
-## Public repository rule
-Never commit voice recordings, generated voice samples, transcripts, consent documents, identity documents, credentials, real AWS account identifiers, ARNs, bucket/table/queue names, production logs, or account-specific configuration. See [SECURITY.md](SECURITY.md).
+## Current backend foundation
 
-## Limitations
-Provider capabilities, pricing, API entitlements and data policies change. Verify them directly before implementation or procurement. No AWS resources or provider credentials are configured by this repository.
+The same branch now includes an AWS SAM starter (`template.yaml`) with Cognito JWT authorization, API Gateway HTTP API, a private encrypted S3 bucket, DynamoDB metadata, and Lambda routes for recording-session creation and multipart upload intent/completion. See [infrastructure deployment notes](infrastructure/README.md) and the [API specification](docs/API_SPECIFICATION.md).
+
+## Important limitations
+
+The React app now includes an optional Cognito sign-in/sign-up/verification flow when the Vite Cognito environment variables are configured. With Cognito and the API base URL configured, the authorization screen creates a user-scoped, versioned consent record for the recording_capture purpose before continuing. Local-only development remains available when Cognito is not configured. The review screen can now upload captured segments to the authenticated recording session through the multipart upload client and short-lived S3 presigned URLs. Upload is user-initiated; local-only mode remains available when Cognito is not configured. The app now runs first-pass browser-local audio signal checks after capture (duration, peak/RMS level, clipping estimate and quiet-span estimate) and shows advisory findings in session review. The checks do not upload audio or send it to a third-party service; they are not speech recognition, a trained voice-activity detector, media-safety inspection, or provider acceptance. Server-side media inspection, checksum validation, quotas, asynchronous QA, full audit-event workflows, deletion, voice-provider provisioning and video-provider integration remain unimplemented. Consent records are application-level evidence and do not establish identity, legal capacity, ownership or provider-specific authorization. Do not use this as a production voice-data platform or upload real customer voice datasets yet.
+
+### Optional Cognito configuration
+
+Copy .env.example to .env.local and set the deployment outputs for the Cognito user pool, public app client, AWS region and API base URL. Use placeholders in committed files; never commit .env.local. When Cognito variables are absent or retain REPLACE_ placeholders, the app stays in local prototype mode. Cognito sign-in uses email and password; the initial screen supports registration and email confirmation. Configure any additional MFA or account-recovery requirements in the user pool before production use.
+
+## Product and architecture documentation
+
+See [docs/](docs/PRODUCT_OVERVIEW.md) for the product overview, market research, AWS/serverless architecture, cost model, recording workflow, [browser audio quality checks](docs/AUDIO_QUALITY_CHECKS.md), provider adapters, data model, security/privacy, deployment and roadmap.
+
+## Security
+
+Never commit voice recordings, transcripts, consent documents, credentials, actual AWS account identifiers, ARNs or production resource names. See [SECURITY.md](SECURITY.md).

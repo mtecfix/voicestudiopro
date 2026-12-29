@@ -1,0 +1,293 @@
+import json
+import math
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+
+import boto3
+from botocore.config import Config
+
+dynamodb = boto3.resource("dynamodb")
+s3 = boto3.client("s3", config=Config(signature_version="s3v4"))
+table = dynamodb.Table(os.environ["TABLE_NAME"])
+bucket = os.environ["MEDIA_BUCKET"]
+MAX_BYTES = 200 * 1024 * 1024
+PART_BYTES = 8 * 1024 * 1024
+ALLOWED_TYPES = {"audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"}
+
+
+def response(status, body):
+    return {
+        "statusCode": status,
+        "headers": {"content-type": "application/json", "cache-control": "no-store"},
+        "body": json.dumps(body),
+    }
+
+
+def parse_body(event):
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64
+            raw = base64.b64decode(raw).decode("utf-8")
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("Request body must be a JSON object.")
+        return parsed
+    except (ValueError, UnicodeDecodeError):
+        raise ValueError("Request body must be valid JSON.")
+
+
+def user_id(event):
+    claims = (((event.get("requestContext") or {}).get("authorizer") or {})
+              .get("jwt") or {}).get("claims") or {}
+    value = claims.get("sub")
+    if not value:
+        raise PermissionError("A valid authenticated user is required.")
+    return str(value)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def validate_uploaded_object(head, asset, session_id, asset_id):
+    actual_size = int(head.get("ContentLength", 0))
+    if actual_size < 1 or actual_size != asset["expectedSizeBytes"] or actual_size > MAX_BYTES:
+        return "MEDIA_SIZE_MISMATCH"
+    actual_type = str(head.get("ContentType", "")).split(";", 1)[0].strip().lower()
+    expected_type = str(asset.get("contentType", "")).split(";", 1)[0].strip().lower()
+    metadata = head.get("Metadata") or {}
+    if actual_type != expected_type or metadata.get("session-id") != session_id or metadata.get("asset-id") != asset_id:
+        return "MEDIA_METADATA_MISMATCH"
+    return None
+
+
+def handler(event, context):
+    try:
+        uid = user_id(event)
+        method = event.get("requestContext", {}).get("http", {}).get("method", "")
+        route = event.get("routeKey", "")
+        path_parameters = event.get("pathParameters") or {}
+
+        if method == "POST" and route == "POST /consent-records":
+            body = parse_body(event)
+            speaker_type = body.get("speakerType")
+            terms_version = body.get("termsVersion")
+            purposes = body.get("purposes")
+            allowed_purposes = {"recording_capture", "voice_profile_creation", "ai_video_generation", "third_party_provider_processing"}
+            if speaker_type not in {"own_voice", "explicitly_authorized_speaker"}:
+                return response(400, {"error": {"code": "INVALID_SPEAKER_TYPE", "message": "Speaker type is not supported."}})
+            if not isinstance(terms_version, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", terms_version):
+                return response(400, {"error": {"code": "INVALID_TERMS_VERSION", "message": "A valid terms version is required."}})
+            if not isinstance(purposes, list) or not purposes or any(not isinstance(p, str) for p in purposes) or len(purposes) != len(set(purposes)) or any(p not in allowed_purposes for p in purposes):
+                return response(400, {"error": {"code": "INVALID_PURPOSES", "message": "One or more supported consent purposes are required."}})
+            if body.get("authorizationConfirmed") is not True:
+                return response(403, {"error": {"code": "AUTHORIZATION_REQUIRED", "message": "Explicit authorization confirmation is required."}})
+            consent_id = str(uuid.uuid4())
+            created = now()
+            table.put_item(Item={
+                "pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}",
+                "entityType": "CONSENT_RECORD", "consentId": consent_id,
+                "schemaVersion": 1, "termsVersion": terms_version,
+                "speakerType": speaker_type, "purposes": purposes,
+                "state": "ACTIVE", "authorizationConfirmed": True,
+                "createdAt": created,
+            }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            return response(201, {"consentId": consent_id, "state": "ACTIVE", "schemaVersion": 1, "createdAt": created})
+
+        if method == "POST" and route == "POST /consent-records/{consentId}/revoke":
+            consent_id = path_parameters.get("consentId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", consent_id):
+                return response(400, {"error": {"code": "INVALID_CONSENT_REFERENCE", "message": "Consent reference is invalid."}})
+            consent = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}"}, ConsistentRead=True).get("Item")
+            if not consent:
+                return response(404, {"error": {"code": "CONSENT_NOT_FOUND", "message": "Consent record was not found."}})
+            existing_revocation = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"}, ConsistentRead=True).get("Item")
+            if existing_revocation:
+                return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": existing_revocation["revokedAt"]})
+            revoked_at = now()
+            table.put_item(Item={
+                "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
+                "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
+                "revokedAt": revoked_at,
+            }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": revoked_at})
+
+        if method == "POST" and route == "POST /recording-sessions":
+            body = parse_body(event)
+            consent_id = body.get("consentId")
+            speaker_type = body.get("speakerType")
+            if not isinstance(consent_id, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", consent_id):
+                return response(400, {"error": {"code": "INVALID_CONSENT_REFERENCE", "message": "A valid consent reference is required."}})
+            if speaker_type not in {"own_voice", "explicitly_authorized_speaker"}:
+                return response(400, {"error": {"code": "INVALID_SPEAKER_TYPE", "message": "Speaker type is not supported."}})
+            if body.get("authorizationConfirmed") is not True:
+                return response(403, {"error": {"code": "AUTHORIZATION_REQUIRED", "message": "Explicit authorization confirmation is required."}})
+            consent = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"CONSENT#{consent_id}"}, ConsistentRead=True).get("Item")
+            revoked = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"}, ConsistentRead=True).get("Item")
+            if not consent or consent.get("state") != "ACTIVE" or consent.get("speakerType") != speaker_type or "recording_capture" not in consent.get("purposes", []):
+                return response(403, {"error": {"code": "CONSENT_NOT_VALID", "message": "An active matching consent record for recording capture is required."}})
+            if revoked:
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
+            session_id = str(uuid.uuid4())
+            created = now()
+            table.put_item(
+                Item={
+                    "pk": f"USER#{uid}", "sk": f"SESSION#{session_id}",
+                    "entityType": "SESSION", "sessionId": session_id,
+                    "state": "CREATED", "consentId": consent_id,
+                    "speakerType": speaker_type, "createdAt": created,
+                    "updatedAt": created,
+                },
+                ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
+            )
+            return response(201, {"sessionId": session_id, "state": "CREATED", "createdAt": created})
+
+        if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets":
+            session_id = path_parameters.get("sessionId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id):
+                return response(400, {"error": {"code": "INVALID_SESSION_ID", "message": "Session reference is invalid."}})
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if not session:
+                return response(404, {"error": {"code": "SESSION_NOT_FOUND", "message": "Recording session was not found."}})
+            revoked = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if revoked:
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
+            body = parse_body(event)
+            content_type = body.get("contentType")
+            expected_size = body.get("expectedSizeBytes")
+            segment_id = body.get("segmentId")
+            if not isinstance(content_type, str) or content_type.split(";", 1)[0].strip().lower() not in ALLOWED_TYPES:
+                return response(415, {"error": {"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Audio media type is not supported."}})
+            if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 1 or expected_size > MAX_BYTES:
+                return response(400, {"error": {"code": "INVALID_MEDIA_SIZE", "message": "Expected size must be between 1 byte and 200 MiB."}})
+            if not isinstance(segment_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", segment_id):
+                return response(400, {"error": {"code": "INVALID_SEGMENT_ID", "message": "Segment reference is invalid."}})
+
+            asset_id = str(uuid.uuid4())
+            object_key = f"raw/{uid}/{session_id}/{asset_id}"
+            upload = s3.create_multipart_upload(
+                Bucket=bucket, Key=object_key, ContentType=content_type,
+                ServerSideEncryption="AES256",
+                Metadata={"session-id": session_id, "asset-id": asset_id},
+            )
+            part_count = math.ceil(expected_size / PART_BYTES)
+            parts = []
+            try:
+                for number in range(1, part_count + 1):
+                    url = s3.generate_presigned_url(
+                        "upload_part",
+                        Params={"Bucket": bucket, "Key": object_key,
+                                "UploadId": upload["UploadId"], "PartNumber": number},
+                        ExpiresIn=600,
+                    )
+                    parts.append({"partNumber": number, "url": url})
+                created = now()
+                table.put_item(
+                    Item={
+                        "pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}",
+                        "entityType": "ASSET", "assetId": asset_id,
+                        "sessionId": session_id, "segmentId": segment_id,
+                        "objectKey": object_key, "uploadId": upload["UploadId"],
+                        "contentType": content_type, "expectedSizeBytes": expected_size,
+                        "partCount": part_count, "state": "UPLOAD_PENDING",
+                        "createdAt": created, "expiresIn": int(datetime.now(timezone.utc).timestamp()) + 3600,
+                    },
+                    ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
+                )
+            except Exception:
+                s3.abort_multipart_upload(Bucket=bucket, Key=object_key, UploadId=upload["UploadId"])
+                raise
+            return response(201, {
+                "assetId": asset_id, "uploadId": upload["UploadId"],
+                "partSizeBytes": PART_BYTES, "parts": parts,
+                "expiresInSeconds": 600,
+            })
+
+        if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets/{assetId}/complete":
+            session_id = path_parameters.get("sessionId", "")
+            asset_id = path_parameters.get("assetId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id) or not re.fullmatch(r"[0-9a-fA-F-]{36}", asset_id):
+                return response(400, {"error": {"code": "INVALID_ASSET_REFERENCE", "message": "Asset reference is invalid."}})
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            asset = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if not session or not asset or asset.get("sessionId") != session_id:
+                return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            if asset.get("state") != "UPLOAD_PENDING":
+                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is no longer pending."}})
+            revoked = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if revoked:
+                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ConditionExpression="#state = :pending",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":pending": "UPLOAD_PENDING", ":updated": now()},
+                )
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
+            body = parse_body(event)
+            supplied_parts = body.get("parts")
+            if not isinstance(supplied_parts, list) or len(supplied_parts) != asset["partCount"]:
+                return response(400, {"error": {"code": "INVALID_PART_LIST", "message": "The completed part list does not match the upload intent."}})
+            normalized = []
+            for expected, part in enumerate(supplied_parts, start=1):
+                if not isinstance(part, dict) or part.get("partNumber") != expected:
+                    return response(400, {"error": {"code": "INVALID_PART_LIST", "message": "Upload parts must be sequential."}})
+                etag = part.get("etag")
+                if not isinstance(etag, str) or not re.fullmatch(r'"[0-9a-fA-F-]{16,80}"', etag):
+                    return response(400, {"error": {"code": "INVALID_ETAG", "message": "An upload part ETag is missing or invalid."}})
+                normalized.append({"PartNumber": expected, "ETag": etag})
+            s3.complete_multipart_upload(
+                Bucket=bucket, Key=asset["objectKey"],
+                UploadId=asset["uploadId"],
+                MultipartUpload={"Parts": normalized},
+            )
+            head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
+            actual_size = int(head.get("ContentLength", 0))
+            validation_error = validate_uploaded_object(head, asset, session_id, asset_id)
+            if validation_error:
+                rejected_state = "REJECTED_SIZE" if validation_error == "MEDIA_SIZE_MISMATCH" else "REJECTED_METADATA"
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": rejected_state, ":updated": now()},
+                )
+                message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
+                return response(400, {"error": {"code": validation_error, "message": message}})
+            updated = now()
+            table.update_item(
+                Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                UpdateExpression="SET #state = :state, actualSizeBytes = :size, updatedAt = :updated REMOVE expiresIn",
+                ConditionExpression="#state = :pending",
+                ExpressionAttributeNames={"#state": "state"},
+                ExpressionAttributeValues={":state": "UPLOADED", ":pending": "UPLOAD_PENDING", ":size": actual_size, ":updated": updated},
+            )
+            return response(200, {"assetId": asset_id, "state": "UPLOADED", "sizeBytes": actual_size})
+
+        return response(404, {"error": {"code": "NOT_FOUND", "message": "Route was not found."}})
+    except PermissionError:
+        return response(401, {"error": {"code": "UNAUTHENTICATED", "message": "A valid authenticated user is required."}})
+    except ValueError as exc:
+        return response(400, {"error": {"code": "INVALID_REQUEST", "message": str(exc)}})
+    except Exception:
+        print(json.dumps({"level": "ERROR", "message": "request_failed", "requestId": getattr(context, "aws_request_id", "unknown")}))
+        return response(500, {"error": {"code": "INTERNAL_ERROR", "message": "The request could not be completed.", "retryable": True}})
