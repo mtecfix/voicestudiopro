@@ -18,7 +18,7 @@ A scheduled Lambda runs every five minutes and inspects asset records that have 
 
 - If the object exists, validate its size, content type and upload metadata, then mark it `UPLOADED` or a specific `REJECTED_*` state.
 - If the object does not exist, abort the remaining multipart upload and mark it `FAILED_COMPLETION`.
-- If consent was revoked before recovery, delete the completed object and mark it `CONSENT_REVOKED`.
+- If consent was revoked before recovery, delete the exact completed S3 object version (with a version-aware delete) and mark it `CONSENT_REVOKED`.
 - Conditional DynamoDB updates ensure a concurrent state transition is not overwritten. Transient S3 or DynamoDB errors leave the item eligible for a later run.
 
 The reconciliation Lambda needs DynamoDB read/write access and narrowly scoped S3 get/delete/abort access to `raw/*`. Monitor its errors and the count/age of `COMPLETING` assets. This scheduled scan is a foundation; at higher volume, replace the table scan with a dedicated status/updated-time index or a durable work queue.
