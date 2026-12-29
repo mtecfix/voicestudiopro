@@ -12,6 +12,17 @@
 ## Correlation
 Generate request/workflow IDs and propagate them through API, queue messages, state machines, provider metadata when supported and logs. Do not use personal identifiers as correlation IDs.
 
+## Upload completion reconciliation
+
+A scheduled Lambda runs every five minutes and inspects asset records that have remained in `COMPLETING` for at least ten minutes. It checks S3 before changing metadata:
+
+- If the object exists, validate its size, content type and upload metadata, then mark it `UPLOADED` or a specific `REJECTED_*` state.
+- If the object does not exist, abort the remaining multipart upload and mark it `FAILED_COMPLETION`.
+- If consent was revoked before recovery, delete the completed object and mark it `CONSENT_REVOKED`.
+- Conditional DynamoDB updates ensure a concurrent state transition is not overwritten. Transient S3 or DynamoDB errors leave the item eligible for a later run.
+
+The reconciliation Lambda needs DynamoDB read/write access and narrowly scoped S3 get/delete/abort access to `raw/*`. Monitor its errors and the count/age of `COMPLETING` assets. This scheduled scan is a foundation; at higher volume, replace the table scan with a dedicated status/updated-time index or a durable work queue.
+
 ## Failure handling
 Retry transient network/throttling errors with exponential backoff and jitter. Do not retry permanent validation/policy failures. Use DLQs for poison messages. Make state transitions idempotent. Reconcile uncertain provider submissions before retry. Set explicit workflow timeouts and user-visible terminal states.
 
