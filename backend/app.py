@@ -635,7 +635,7 @@ def handler(event, context):
                     continue
                 url = s3.generate_presigned_url(
                     "upload_part",
-                    Params={"Bucket": bucket, "Key": asset["objectKey"],
+                    Params={"Bucket": bucket, "Key": owned_asset_object_key(uid, asset),
                             "UploadId": asset["uploadId"], "PartNumber": number},
                     ExpiresIn=600,
                 )
@@ -683,7 +683,7 @@ def handler(event, context):
             if state != "CANCELING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "Only a pending multipart upload can be canceled."}})
             try:
-                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+                s3.abort_multipart_upload(Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"])
             except Exception as exc:
                 # A retry after S3 abort but before the DynamoDB state update is safe.
                 if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
@@ -728,7 +728,7 @@ def handler(event, context):
             try:
                 while True:
                     page = s3.list_parts(
-                        Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"],
+                        Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"],
                         PartNumberMarker=marker,
                     )
                     for part in page.get("Parts", []):
@@ -768,7 +768,7 @@ def handler(event, context):
                 ConsistentRead=True,
             ).get("Item")
             if revoked:
-                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+                s3.abort_multipart_upload(Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"])
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                     UpdateExpression="SET #state = :state, updatedAt = :updated",
@@ -778,11 +778,11 @@ def handler(event, context):
                 )
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             s3.complete_multipart_upload(
-                Bucket=bucket, Key=asset["objectKey"],
+                Bucket=bucket, Key=owned_asset_object_key(uid, asset),
                 UploadId=asset["uploadId"],
                 MultipartUpload={"Parts": normalized},
             )
-            head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
+            head = s3.head_object(Bucket=bucket, Key=owned_asset_object_key(uid, asset))
             actual_size = int(head.get("ContentLength", 0))
             validation_error = validate_uploaded_object(head, asset, session_id, asset_id)
             if validation_error:
@@ -796,7 +796,7 @@ def handler(event, context):
                 )
                 message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
                 return response(400, {"error": {"code": validation_error, "message": message}})
-            header = read_media_header(asset["objectKey"])
+            header = read_media_header(owned_asset_object_key(uid, asset))
             if not validate_media_signature(asset.get("contentType"), header):
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
