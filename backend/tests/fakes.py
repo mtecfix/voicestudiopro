@@ -1,0 +1,88 @@
+"""In-memory stand-ins for DynamoDB and S3 so lifecycle tests run without AWS."""
+import copy, json, os, sys
+
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+os.environ.setdefault("TABLE_NAME", "voice-studio-test-table")
+os.environ.setdefault("MEDIA_BUCKET", "voice-studio-test-bucket")
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+SESSION = "11111111-1111-1111-1111-111111111111"
+OTHER_SESSION = "22222222-2222-2222-2222-222222222222"
+ASSET = "33333333-3333-3333-3333-333333333333"
+CONSENT = "44444444-4444-4444-4444-444444444444"
+
+
+class ClientError(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.response = {"Error": {"Code": code}}
+
+
+class FakeTable:
+    """Supports the get_item/update_item/query shapes used by app.py, including the '#state = :x' condition."""
+    def __init__(self, *items):
+        self.items = {(i["pk"], i["sk"]): copy.deepcopy(i) for i in items}
+        self.fail_updates = []  # exceptions to raise on the next update_item calls (None = succeed)
+        self.pages = None
+        self.queries = []
+
+    def get_item(self, Key, **_):
+        item = self.items.get((Key["pk"], Key["sk"]))
+        return {"Item": copy.deepcopy(item)} if item else {}
+
+    def update_item(self, Key, ConditionExpression, ExpressionAttributeValues, **_):
+        if self.fail_updates:
+            error = self.fail_updates.pop(0)
+            if error:
+                raise error
+        item = self.items.get((Key["pk"], Key["sk"]))
+        expected = ExpressionAttributeValues[ConditionExpression.split("= ")[1]]
+        if not item or item["state"] != expected:
+            raise ClientError("ConditionalCheckFailedException")
+        new = [v for k, v in ExpressionAttributeValues.items()
+               if k not in (ConditionExpression.split("= ")[1], ":updated", ":size")]
+        item["state"] = new[0]
+
+    def query(self, **kwargs):
+        self.queries.append(dict(kwargs))
+        return self.pages.pop(0) if self.pages else {"Items": []}
+
+
+class FakeS3:
+    def __init__(self):
+        self.aborted, self.completed, self.errors, self.on_abort = [], [], {}, None
+
+    def _maybe_fail(self, name):
+        if name in self.errors:
+            raise self.errors[name]
+
+    def abort_multipart_upload(self, **kwargs):
+        if self.on_abort:
+            hook, self.on_abort = self.on_abort, None
+            hook()
+        self._maybe_fail("abort")
+        if self.aborted:
+            raise ClientError("NoSuchUpload")
+        self.aborted.append(kwargs["UploadId"])
+
+    def complete_multipart_upload(self, **kwargs):
+        self._maybe_fail("complete")
+        self.completed.append(kwargs["UploadId"])
+
+    def head_object(self, **_):
+        self._maybe_fail("head")
+        return {"ContentLength": 4096, "ContentType": "audio/webm",
+                "Metadata": {"session-id": SESSION, "asset-id": ASSET}}
+
+
+def records(state="UPLOAD_PENDING", user="user-1"):
+    pk = f"USER#{user}"
+    return [{"pk": pk, "sk": f"SESSION#{SESSION}", "state": "CREATED", "consentId": CONSENT, "speakerType": "own_voice", "createdAt": "t0"},
+            {"pk": pk, "sk": f"ASSET#{ASSET}", "sessionId": SESSION, "state": state, "objectKey": "raw/key", "uploadId": "up-1",
+             "partCount": 1, "expectedSizeBytes": 4096, "contentType": "audio/webm"}]
+
+
+def event(route, user="user-1", session=SESSION, asset=ASSET, body=None):
+    return {"routeKey": route, "pathParameters": {"sessionId": session, "assetId": asset},
+            "requestContext": {"http": {"method": route.split()[0]}, "authorizer": {"jwt": {"claims": {"sub": user}}}},
+            "body": json.dumps(body) if body is not None else None}
