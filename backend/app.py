@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 
 import boto3
+from boto3.dynamodb.conditions import Attr, Key
 from botocore.config import Config
 
 dynamodb = boto3.resource("dynamodb")
@@ -144,6 +145,51 @@ def handler(event, context):
                 ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
             )
             return response(201, {"sessionId": session_id, "state": "CREATED", "createdAt": created})
+
+        if method == "GET" and route == "GET /recording-sessions/{sessionId}":
+            session_id = path_parameters.get("sessionId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id):
+                return response(400, {"error": {"code": "INVALID_SESSION_ID", "message": "Session reference is invalid."}})
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if not session:
+                return response(404, {"error": {"code": "SESSION_NOT_FOUND", "message": "Recording session was not found."}})
+            assets = []
+            query_args = {
+                "KeyConditionExpression": Key("pk").eq(f"USER#{uid}") & Key("sk").begins_with("ASSET#"),
+                "FilterExpression": Attr("sessionId").eq(session_id),
+                "ProjectionExpression": "assetId, sessionId, segmentId, #state, contentType, expectedSizeBytes, actualSizeBytes, createdAt, updatedAt",
+                "ExpressionAttributeNames": {"#state": "state"},
+                "ConsistentRead": True,
+            }
+            while True:
+                page = table.query(**query_args)
+                for asset in page.get("Items", []):
+                    assets.append({
+                        "assetId": asset.get("assetId"),
+                        "segmentId": asset.get("segmentId"),
+                        "state": asset.get("state"),
+                        "contentType": asset.get("contentType"),
+                        "expectedSizeBytes": asset.get("expectedSizeBytes"),
+                        "actualSizeBytes": asset.get("actualSizeBytes"),
+                        "createdAt": asset.get("createdAt"),
+                        "updatedAt": asset.get("updatedAt"),
+                    })
+                last_key = page.get("LastEvaluatedKey")
+                if not last_key:
+                    break
+                query_args["ExclusiveStartKey"] = last_key
+            assets.sort(key=lambda item: (item.get("createdAt") or "", item.get("assetId") or ""))
+            return response(200, {
+                "sessionId": session_id,
+                "state": session.get("state"),
+                "speakerType": session.get("speakerType"),
+                "createdAt": session.get("createdAt"),
+                "updatedAt": session.get("updatedAt"),
+                "assets": assets,
+            })
 
         if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets":
             session_id = path_parameters.get("sessionId", "")

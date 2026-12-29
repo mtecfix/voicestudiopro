@@ -105,12 +105,12 @@ class ConsentValidationTests(unittest.TestCase):
 
 
 class ConsentEndpointTests(unittest.TestCase):
-    def event(self, route, body, path_parameters=None):
+    def event(self, route, body, path_parameters=None, method="POST"):
         return {
             "routeKey": route,
             "pathParameters": path_parameters or {},
             "requestContext": {
-                "http": {"method": "POST"},
+                "http": {"method": method},
                 "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
             },
             "body": json.dumps(body),
@@ -197,6 +197,59 @@ class ConsentEndpointTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 403)
         self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
         create_upload.assert_not_called()
+
+    def test_session_status_returns_only_safe_asset_metadata(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        session = {
+            "state": "CREATED",
+            "speakerType": "own_voice",
+            "createdAt": "2026-12-28T00:00:00+00:00",
+            "consentId": "private-consent-reference",
+        }
+        asset = {
+            "assetId": "asset-1",
+            "sessionId": session_id,
+            "segmentId": "segment-01",
+            "state": "UPLOADED",
+            "contentType": "audio/webm",
+            "expectedSizeBytes": 4096,
+            "actualSizeBytes": 4096,
+            "createdAt": "2026-12-28T00:01:00+00:00",
+            "objectKey": "raw/private/object-key",
+            "uploadId": "private-upload-id",
+            "expiresIn": 123456,
+        }
+        with patch.object(app.table, "get_item", return_value={"Item": session}), \
+             patch.object(app.table, "query", return_value={"Items": [asset]}) as query:
+            result = app.handler(self.event(
+                "GET /recording-sessions/{sessionId}", {},
+                {"sessionId": session_id},
+                method="GET",
+            ), None)
+        self.assertEqual(result["statusCode"], 200)
+        payload = json.loads(result["body"])
+        self.assertEqual(payload["sessionId"], session_id)
+        self.assertEqual(payload["assets"][0]["assetId"], "asset-1")
+        self.assertEqual(payload["assets"][0]["actualSizeBytes"], 4096)
+        self.assertNotIn("objectKey", payload["assets"][0])
+        self.assertNotIn("uploadId", payload["assets"][0])
+        self.assertNotIn("consentId", payload)
+        query.assert_called_once()
+
+    def test_session_status_does_not_query_assets_for_unknown_session(self):
+        from unittest.mock import patch
+        import uuid
+        with patch.object(app.table, "get_item", return_value={}), \
+             patch.object(app.table, "query") as query:
+            result = app.handler(self.event(
+                "GET /recording-sessions/{sessionId}", {},
+                {"sessionId": str(uuid.uuid4())},
+                method="GET",
+            ), None)
+        self.assertEqual(result["statusCode"], 404)
+        query.assert_not_called()
 
     def test_completed_asset_is_not_aborted_again_after_consent_revocation(self):
         from unittest.mock import patch

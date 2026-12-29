@@ -171,6 +171,12 @@ Resources:
             ApiId: !Ref RecordingApi
             Path: /recording-sessions
             Method: POST
+        GetRecordingSession:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RecordingApi
+            Path: /recording-sessions/{sessionId}
+            Method: GET
         CreateAssetUploadIntent:
           Type: HttpApi
           Properties:
