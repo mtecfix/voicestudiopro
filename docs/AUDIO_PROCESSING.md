@@ -14,14 +14,15 @@ Screen a dataset for technical usability and provider-specific completeness. QA 
 - Optional language/script coverage checks where lawful and appropriate.
 
 ## Pipeline
-1. Verify object integrity and metadata.
-2. Decode in a bounded, isolated worker.
-3. Extract duration, codec, sample rate, channels and peak metrics.
-4. Measure silence and speech activity.
-5. Normalize only to a documented provider target.
-6. Persist compact QA JSON.
-7. Present actionable findings.
-8. Delete temporary files under retention policy.
+1. Verify object size, content type and S3 metadata at upload completion.
+2. Read a bounded 64-byte S3 range and validate the declared container signature (WebM, MP4, MPEG or WAV). This is a format sanity check only.
+3. Decode in a bounded, isolated worker.
+4. Extract duration, codec, sample rate, channels and peak metrics.
+5. Measure silence and speech activity.
+6. Normalize only to a documented provider target.
+7. Persist compact QA JSON.
+8. Present actionable findings.
+9. Delete temporary files under retention policy.
 
 ## Runtime selection
 Browser Web Audio for live level meter and preview; Lambda for bounded inspection and short QA; MediaConvert or on-demand Fargate for heavier transcoding. GPU inference is not MVP. Lambda max runtime is 15 minutes and has no GPU; avoid loading long media entirely into memory.
@@ -47,3 +48,8 @@ Browser Web Audio for live level meter and preview; Lambda for bounded inspectio
 ```
 
 Use opaque IDs. Do not log audio, transcripts, waveform data or personal details.
+
+
+## Current implemented boundary
+
+Upload completion now checks object size, content type, S3 metadata and the first 64 bytes of the file header. The same signature check is applied during stale completion reconciliation. Unsupported or mismatched signatures are marked REJECTED_FORMAT. This does not decode the stream, verify duration/sample rate/channels, scan for malware, or measure speech. Those remain part of the decoder-backed asynchronous worker and are not implemented yet.
