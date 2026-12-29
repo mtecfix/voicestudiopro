@@ -19,7 +19,7 @@ class ClientError(Exception):
 
 
 class FakeTable:
-    """Supports the get_item/update_item/query shapes used by app.py, including the '#state = :x' condition."""
+    """Supports the DynamoDB operations used by app.py, including conditional state transitions."""
     def __init__(self, *items):
         self.items = {(i["pk"], i["sk"]): copy.deepcopy(i) for i in items}
         self.fail_updates = []  # exceptions to raise on the next update_item calls (None = succeed)
@@ -58,7 +58,7 @@ class FakeTable:
 
 class FakeS3:
     def __init__(self):
-        self.aborted, self.completed, self.errors, self.on_abort = [], [], {}, None
+        self.aborted, self.completed, self.deleted, self.errors, self.on_abort = [], [], [], {}, None
 
     def _maybe_fail(self, name):
         if name in self.errors:
@@ -76,6 +76,9 @@ class FakeS3:
     def complete_multipart_upload(self, **kwargs):
         self._maybe_fail("complete")
         self.completed.append(kwargs["UploadId"])
+
+    def delete_object(self, **kwargs):
+        self.deleted.append(kwargs["Key"])
 
     def head_object(self, **_):
         self._maybe_fail("head")
