@@ -161,6 +161,8 @@ export default function App() {
           authorizationConfirmed: true,
         });
         setRecordingSessionId(session.sessionId);
+        setServerQa(null);
+        setQaError("");
       } catch (error) {
         setMicError(error instanceof Error ? error.message : "Consent could not be saved.");
         setConsentBusy(false);
