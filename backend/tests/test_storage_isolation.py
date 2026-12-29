@@ -59,6 +59,36 @@ class PerUserStorageIsolationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             app.reconcile_asset_object_key(asset)
 
+    def test_account_cannot_cancel_another_accounts_asset(self):
+        from unittest import mock
+        from fakes import FakeS3, FakeTable, event, records
+
+        table = FakeTable(*records(user="user-A"))
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            result = app.handler(event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel",
+                user="user-B",
+            ), None)
+        self.assertEqual(result["statusCode"], 404)
+        self.assertEqual(storage.aborted, [])
+
+    def test_corrupt_foreign_object_key_fails_closed_before_s3(self):
+        from unittest import mock
+        from fakes import ASSET, SESSION, FakeS3, FakeTable, event, records
+
+        items = records(user="user-A")
+        items[1]["objectKey"] = f"raw/user-B/{SESSION}/{ASSET}"
+        table = FakeTable(*items)
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            result = app.handler(event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel",
+                user="user-A",
+            ), None)
+        self.assertEqual(result["statusCode"], 500)
+        self.assertEqual(storage.aborted, [])
+
 
 if __name__ == "__main__":
     unittest.main()
