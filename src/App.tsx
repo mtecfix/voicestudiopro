@@ -493,6 +493,7 @@ export default function App() {
             {serverQa.duplicateSegmentIds.length > 0 && <span className="qa-finding">Duplicate uploaded segments: {serverQa.duplicateSegmentIds.join(", ")}</span>}
             {qaError && <div className="error-message" role="alert">{qaError}</div>}
           </div>}
+          {qaError && !serverQa && <div className="upload-card"><div className="error-message" role="alert">The server completeness report could not be loaded: {qaError}</div></div>}
           {cognitoConfigured && pendingUploads.length > 0 && <div className="upload-card recovery-card">
             <div><strong>Interrupted uploads saved on this device</strong><p className="muted">These audio copies belong to the signed-in account and can be resumed without recording again.</p></div>
             {pendingUploads.map((item) => <div className="pending-upload-row" key={item.assetId}>
