@@ -39,8 +39,9 @@ The latest checked Application CI and secret-scan runs on the current main commi
 
 - No browser E2E or frontend component-test suite yet.
 - No live AWS deployment or verified end-to-end Cognito/S3 environment test.
-- Upload completion reconciliation is implemented on PR #7 (pending CI/review); it is not in `main` until that PR is merged.
-- Upload resume/recovery and end-to-end checksum/integrity verification are incomplete.
+- PR #7 adds scheduled recovery for stale upload completions; PR #10 adds stale cancellation recovery. Both remain separate review branches until merged.
+- PR #11 (this branch, stacked on PR #10) adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion. Browser persistence of the original audio Blob and a user-facing resume workflow are still incomplete.
+- End-to-end checksum/integrity verification is not implemented.
 - Uploaded media is checked for size, declared content type and object metadata only. It is not decoded, malware-scanned or assessed for speech presence.
 - No asynchronous media QA, quarantine workflow or dataset coverage scoring.
 - No complete retention, version-aware deletion, deletion verification or audit-event lifecycle.
@@ -50,11 +51,11 @@ The latest checked Application CI and secret-scan runs on the current main commi
 
 ### Immediate next steps
 
-1. **Reconcile Linear with merged code.** Update the M0, M2 and M3 issues based on merged PRs and passing CI. Keep M1 open until its outstanding infrastructure validation and environment-specific verification are evidenced.
-2. **Review and merge PR #7 after all checks pass.** It adds scheduled reconciliation for stale `COMPLETING` uploads. `CANCELING` retry behavior remains covered by the existing cancellation endpoint and tests; verify the deployed schedule in an isolated AWS environment before relying on it.
-3. **Add frontend tests and browser E2E.** Cover consent gating, recording interruptions, retakes, session review, upload progress and recovery.
+1. **Review the stacked PRs in dependency order.** PR #7 is the base for #10; PR #8 is the base for #9. PR #11 is stacked on #10. Merge only after reviewing each PR and its passing CI.
+2. **Finish browser-side upload recovery.** Retain the original Blob in a user-controlled, short-lived browser store, recover the session/asset after reload, call the resume endpoint, upload only missing parts, and provide an explicit clear/discard action. Do not persist audio without clear disclosure and retention limits.
+3. **Add browser upload recovery tests.** Cover interrupted network requests, expired presigned URLs, refresh/retry, consent revocation and discard behavior.
 4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
-5. **Complete resumable uploads and integrity checks.**
+5. **Complete media integrity and inspection.** Add server-verified checksums, media decoding/format validation, quarantine and asynchronous dataset QA.
 6. **Build media inspection, quarantine and asynchronous dataset QA.**
 7. **Complete consent revocation, retention, deletion and audit evidence.**
 8. **Only then implement provider-neutral voice profiles and approved provider integrations**, followed by video jobs, metering and production operations.
@@ -68,7 +69,7 @@ The latest checked Application CI and secret-scan runs on the current main commi
 - Do not deploy production infrastructure, use live provider credentials/traffic, incur paid provider usage, merge unreviewed changes or launch publicly without explicit human approval.
 - Treat consent as a required authorization boundary. Never implement non-consensual cloning, impersonation, deception or provider-safeguard bypasses.
 
-**Current gate:** review PR #7 and confirm its CI, then add frontend/browser verification and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
+**Current gate:** review the stacked upload-reliability and test PRs in dependency order, finish browser-side resume/persistence with privacy controls, and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
 
 ## Documentation
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
