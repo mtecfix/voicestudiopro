@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 
-from fakes import ASSET, OTHER_SESSION, FakeS3, FakeTable, event, records
+from fakes import ASSET, OTHER_SESSION, SESSION, FakeS3, FakeTable, event, records
 
 import app
 
@@ -20,7 +20,7 @@ class SessionQaTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def call(self, session=app.SESSION):
+    def call(self, session=SESSION):
         result = app.handler(event(QA, session=session), None)
         return result["statusCode"], json.loads(result["body"])
 
@@ -32,7 +32,7 @@ class SessionQaTests(unittest.TestCase):
             "pk": "USER#user-1",
             "sk": f"ASSET#asset-{number}",
             "assetId": f"asset-{number}",
-            "sessionId": app.SESSION,
+            "sessionId": SESSION,
             "segmentId": f"segment-{number:02d}",
             "state": state,
             "createdAt": created,
