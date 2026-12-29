@@ -90,6 +90,19 @@ class SessionQaTests(unittest.TestCase):
         chosen = next(item for item in report["segments"] if item["segmentId"] == "segment-01")
         self.assertEqual(chosen["assetId"], "asset-1-new")
 
+    def test_report_follows_dynamodb_pagination(self):
+        self.table.pages = [
+            {"Items": [self.asset(1), self.asset(2)], "LastEvaluatedKey": {"pk": "USER#user-1", "sk": "ASSET#asset-2"}},
+            {"Items": [self.asset(3), self.asset(4)]},
+        ]
+
+        status, report = self.call()
+
+        self.assertEqual(status, 200)
+        self.assertEqual(report["coveragePercent"], 100)
+        self.assertEqual(len(self.table.queries), 2)
+        self.assertIn("ExclusiveStartKey", self.table.queries[1])
+
     def test_non_owned_session_is_not_disclosed(self):
         status, report = self.call(session=OTHER_SESSION)
         self.assertEqual(status, 404)
