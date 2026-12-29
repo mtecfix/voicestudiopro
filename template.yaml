@@ -197,6 +197,7 @@ Resources:
             - Effect: Allow
               Action:
                 - s3:AbortMultipartUpload
+                - s3:ListMultipartUploadParts
                 - s3:PutObject
                 # head_object (upload validation) requires read permission.
                 - s3:GetObject
@@ -239,6 +240,12 @@ Resources:
           Properties:
             ApiId: !Ref RecordingApi
             Path: /recording-sessions/{sessionId}/assets/{assetId}/complete
+            Method: POST
+        ResumeAssetUpload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RecordingApi
+            Path: /recording-sessions/{sessionId}/assets/{assetId}/resume
             Method: POST
         CancelAssetUpload:
           Type: HttpApi
