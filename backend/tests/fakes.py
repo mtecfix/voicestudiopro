@@ -19,7 +19,7 @@ class ClientError(Exception):
 
 
 class FakeTable:
-    """Supports the get_item/update_item/query shapes used by app.py, including the '#state = :x' condition."""
+    """Supports the DynamoDB operations used by app.py, including conditional state transitions."""
     def __init__(self, *items):
         self.items = {(i["pk"], i["sk"]): copy.deepcopy(i) for i in items}
         self.fail_updates = []  # exceptions to raise on the next update_item calls (None = succeed)
@@ -39,9 +39,17 @@ class FakeTable:
         expected = ExpressionAttributeValues[ConditionExpression.split("= ")[1]]
         if not item or item["state"] != expected:
             raise ClientError("ConditionalCheckFailedException")
-        new = [v for k, v in ExpressionAttributeValues.items()
-               if k not in (ConditionExpression.split("= ")[1], ":updated", ":size")]
-        item["state"] = new[0]
+        item["state"] = ExpressionAttributeValues.get(":target", ExpressionAttributeValues.get(":state",
+                            ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":canceling", ExpressionAttributeValues.get(":completing", item["state"])))))
+        if ":updated" in ExpressionAttributeValues:
+            item["updatedAt"] = ExpressionAttributeValues[":updated"]
+        if ":size" in ExpressionAttributeValues:
+            item["actualSizeBytes"] = ExpressionAttributeValues[":size"]
+        if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
+            item.pop("expiresIn", None)
+
+    def scan(self, **kwargs):
+        return {"Items": [copy.deepcopy(item) for item in self.items.values()]}
 
     def query(self, **kwargs):
         self.queries.append(dict(kwargs))
@@ -50,7 +58,8 @@ class FakeTable:
 
 class FakeS3:
     def __init__(self):
-        self.aborted, self.completed, self.errors, self.on_abort = [], [], {}, None
+        self.aborted, self.completed, self.deleted, self.errors, self.on_abort = [], [], [], {}, None
+        self.object_exists = True
 
     def _maybe_fail(self, name):
         if name in self.errors:
@@ -69,16 +78,24 @@ class FakeS3:
         self._maybe_fail("complete")
         self.completed.append(kwargs["UploadId"])
 
+    def list_objects_v2(self, **kwargs):
+        if not self.object_exists:
+            return {"Contents": []}
+        return {"Contents": [{"Key": kwargs["Prefix"]}]}
+
+    def delete_object(self, **kwargs):
+        self.deleted.append((kwargs["Key"], kwargs.get("VersionId")))
+
     def head_object(self, **_):
         self._maybe_fail("head")
         return {"ContentLength": 4096, "ContentType": "audio/webm",
-                "Metadata": {"session-id": SESSION, "asset-id": ASSET}}
+                "Metadata": {"session-id": SESSION, "asset-id": ASSET}, "VersionId": "version-1"}
 
 
 def records(state="UPLOAD_PENDING", user="user-1"):
     pk = f"USER#{user}"
     return [{"pk": pk, "sk": f"SESSION#{SESSION}", "state": "CREATED", "consentId": CONSENT, "speakerType": "own_voice", "createdAt": "t0"},
-            {"pk": pk, "sk": f"ASSET#{ASSET}", "sessionId": SESSION, "state": state, "objectKey": "raw/key", "uploadId": "up-1",
+            {"pk": pk, "sk": f"ASSET#{ASSET}", "entityType": "ASSET", "assetId": ASSET, "sessionId": SESSION, "state": state, "objectKey": "raw/key", "uploadId": "up-1",
              "partCount": 1, "expectedSizeBytes": 4096, "contentType": "audio/webm"}]
 
 

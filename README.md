@@ -39,7 +39,7 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 
 - Browser E2E coverage is still limited: the current Playwright change covers consent gating, denied microphone permission, recording, retakes and segment advancement; upload and deployed-service workflows still need coverage.
 - No live AWS deployment or verified end-to-end Cognito/S3 environment test.
-- A Lambda failure after an upload enters `COMPLETING` can leave it stuck; automated reconciliation is not implemented.
+- Upload completion reconciliation is implemented on PR #7 (pending CI/review); it is not in `main` until that PR is merged.
 - Upload resume/recovery and end-to-end checksum/integrity verification are incomplete.
 - Uploaded media is checked for size, declared content type and object metadata only. It is not decoded, malware-scanned or assessed for speech presence.
 - No asynchronous media QA, quarantine workflow or dataset coverage scoring.
@@ -51,8 +51,8 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 ### Immediate next steps
 
 1. **Reconcile Linear with merged code.** Update the M0, M2 and M3 issues based on merged PRs and passing CI. Keep M1 open until its outstanding infrastructure validation and environment-specific verification are evidenced.
-2. **Close the upload lifecycle reliability gap.** Implement and test reconciliation for assets stuck in `COMPLETING` or `CANCELING`; verify S3 multipart/object state before changing DynamoDB state.
-3. **Expand browser E2E coverage.** Add interruption/cleanup, complete-session review, upload progress/failure/retry and authenticated-session scenarios. The current Playwright PR is only the first browser test layer.
+2. **Review and merge PR #7 after all checks pass.** It adds scheduled reconciliation for stale `COMPLETING` uploads. `CANCELING` retry behavior remains covered by the existing cancellation endpoint and tests; verify the deployed schedule in an isolated AWS environment before relying on it.
+3. **Add frontend tests and browser E2E.** Cover consent gating, recording interruptions, retakes, session review, upload progress and recovery.
 4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
 5. **Complete resumable uploads and integrity checks.**
 6. **Build media inspection, quarantine and asynchronous dataset QA.**
@@ -68,7 +68,7 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 - Do not deploy production infrastructure, use live provider credentials/traffic, incur paid provider usage, merge unreviewed changes or launch publicly without explicit human approval.
 - Treat consent as a required authorization boundary. Never implement non-consensual cloning, impersonation, deception or provider-safeguard bypasses.
 
-**Current gate:** review and merge the upload-reconciliation and frontend-test PRs; complete the initial browser-test CI; expand browser coverage and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
+**Current gate:** review PR #7 and confirm its CI, then add frontend/browser verification and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
 
 ## Documentation
 - [Product overview](docs/PRODUCT_OVERVIEW.md)

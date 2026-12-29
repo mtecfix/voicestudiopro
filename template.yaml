@@ -150,6 +150,41 @@ Resources:
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
 
+  UploadReconciliationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.app.reconcile_handler
+      Timeout: 60
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt MetadataTable.Arn
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !GetAtt MediaBucket.Arn
+              Condition:
+                StringLike:
+                  s3:prefix: raw/*
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+                - s3:AbortMultipartUpload
+              Resource: !Sub '${MediaBucket.Arn}/raw/*'
+      Events:
+        ReconcileStaleUploads:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Enabled: true
+
   RecordingApiFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -166,6 +201,7 @@ Resources:
                 # head_object (upload validation) requires read permission.
                 - s3:GetObject
                 - s3:DeleteObject
+                - s3:DeleteObjectVersion
               Resource: !Sub '${MediaBucket.Arn}/raw/*'
       Events:
         CreateConsentRecord:

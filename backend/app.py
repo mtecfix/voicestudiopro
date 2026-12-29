@@ -65,6 +65,119 @@ def validate_uploaded_object(head, asset, session_id, asset_id):
     return None
 
 
+
+def reconcile_handler(event, context):
+    """Recover stale multipart completions without replaying client-supplied part lists."""
+    from datetime import timedelta
+
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+    scan_args = {
+        "FilterExpression": Attr("entityType").eq("ASSET") & Attr("state").eq("COMPLETING"),
+        "ProjectionExpression": "pk, sk, assetId, sessionId, objectKey, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
+        "ExpressionAttributeNames": {"#state": "state"},
+    }
+    examined = 0
+    recovered = 0
+    failed = 0
+    while True:
+        page = table.scan(**scan_args)
+        for asset in page.get("Items", []):
+            if asset.get("state") != "COMPLETING":
+                continue
+            try:
+                updated_at = datetime.fromisoformat(str(asset.get("updatedAt", "")).replace("Z", "+00:00"))
+                if updated_at.tzinfo is None or updated_at >= cutoff:
+                    continue
+            except (TypeError, ValueError):
+                continue
+
+            examined += 1
+            object_key = asset["objectKey"]
+            try:
+                listing = s3.list_objects_v2(Bucket=bucket, Prefix=object_key, MaxKeys=1)
+            except Exception:
+                failed += 1
+                continue
+
+            object_exists = any(
+                item.get("Key") == object_key for item in listing.get("Contents", [])
+            )
+            if not object_exists:
+                try:
+                    s3.abort_multipart_upload(
+                        Bucket=bucket, Key=object_key, UploadId=asset["uploadId"]
+                    )
+                except Exception as exc:
+                    if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
+                        failed += 1
+                        continue
+                target_state = "FAILED_COMPLETION"
+                size = None
+            else:
+                try:
+                    head = s3.head_object(Bucket=bucket, Key=object_key)
+                except Exception:
+                    failed += 1
+                    continue
+                session_id = asset["sessionId"]
+                session = table.get_item(
+                    Key={"pk": asset["pk"], "sk": f"SESSION#{session_id}"},
+                    ConsistentRead=True,
+                ).get("Item")
+                consent_id = session.get("consentId") if session else None
+                revoked = bool(consent_id and table.get_item(
+                    Key={"pk": asset["pk"], "sk": f"REVOCATION#{consent_id}"},
+                    ConsistentRead=True,
+                ).get("Item"))
+                if revoked:
+                    if head.get("VersionId"):
+                        s3.delete_object(Bucket=bucket, Key=object_key, VersionId=head["VersionId"])
+                    else:
+                        s3.delete_object(Bucket=bucket, Key=object_key)
+                    target_state = "CONSENT_REVOKED"
+                    size = None
+                else:
+                    validation_error = validate_uploaded_object(
+                        head, asset, session_id, asset["assetId"]
+                    )
+                    if validation_error:
+                        target_state = (
+                            "REJECTED_SIZE" if validation_error == "MEDIA_SIZE_MISMATCH"
+                            else "REJECTED_METADATA"
+                        )
+                        size = None
+                    else:
+                        target_state = "UPLOADED"
+                        size = int(head.get("ContentLength", 0))
+
+            values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
+            update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
+            if size is not None:
+                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size REMOVE expiresIn"
+                values[":size"] = size
+            try:
+                table.update_item(
+                    Key={"pk": asset["pk"], "sk": asset["sk"]},
+                    UpdateExpression=update,
+                    ConditionExpression="#state = :completing",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues=values,
+                )
+                recovered += 1
+            except Exception as exc:
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+
+        last_key = page.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        scan_args["ExclusiveStartKey"] = last_key
+
+    summary = {"examined": examined, "recovered": recovered, "failed": failed}
+    print(json.dumps({"level": "INFO", "message": "upload_reconciliation_complete", **summary}))
+    return summary
+
+
 def handler(event, context):
     try:
         uid = user_id(event)
@@ -280,7 +393,7 @@ def handler(event, context):
                 try:
                     table.update_item(
                         Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                        UpdateExpression="SET #state = :canceling, updatedAt = :updated",
+                        UpdateExpression="SET #state = :canceling, updatedAt = :updated REMOVE expiresIn",
                         ConditionExpression="#state = :pending",
                         ExpressionAttributeNames={"#state": "state"},
                         ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": now()},
@@ -347,7 +460,7 @@ def handler(event, context):
             try:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :completing, updatedAt = :updated",
+                    UpdateExpression="SET #state = :completing, updatedAt = :updated REMOVE expiresIn",
                     ConditionExpression="#state = :pending",
                     ExpressionAttributeNames={"#state": "state"},
                     ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": now()},

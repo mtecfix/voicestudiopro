@@ -69,13 +69,59 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.call(COMPLETE, session=OTHER_SESSION)[0], 404)
         self.assertEqual(self.state(), "UPLOAD_PENDING")
 
-    def test_known_gap_failed_completion_stays_completing(self):
-        """Documents current behaviour: there is no recovery yet. Reconciliation (handoff task 5) must change this."""
-        self.s3.errors["complete"] = ClientError("InternalError")
-        self.assertEqual(self.call(COMPLETE)[0], 500)
+    def test_stale_completion_with_completed_object_is_recovered(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.complete_multipart_upload(Bucket=app.bucket, Key="raw/key", UploadId="up-1",
+                                          MultipartUpload={"Parts": []})
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "UPLOADED")
+        self.assertEqual(self.table.items[KEY]["actualSizeBytes"], 4096)
+
+    def test_stale_completion_without_object_is_aborted_and_failed(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.object_exists = False
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "FAILED_COMPLETION")
+        self.assertEqual(self.s3.aborted, ["up-1"])
+
+    def test_revoked_consent_deletes_completed_object_during_recovery(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CONSENT_REVOKED")
+        self.assertEqual(self.s3.deleted, [("raw/key", "version-1")])
+
+    def test_transient_s3_head_error_leaves_completion_for_retry(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.errors["head"] = ClientError("InternalError")
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["failed"], 1)
         self.assertEqual(self.state(), "COMPLETING")
-        self.assertEqual(self.call(COMPLETE)[0], 409)
-        self.assertEqual(self.call(CANCEL)[0], 409)
+
+    def test_recent_completion_is_not_touched(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = app.now()
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["examined"], 0)
+        self.assertEqual(self.state(), "COMPLETING")
+
+    def test_stale_completion_with_invalid_object_is_rejected(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        self.s3.head_object = lambda **_: {"ContentLength": 12, "ContentType": "audio/webm",
+                                           "Metadata": {"session-id": app.SESSION if hasattr(app, "SESSION") else "11111111-1111-1111-1111-111111111111",
+                                                        "asset-id": "33333333-3333-3333-3333-333333333333"}}
+        result = app.reconcile_handler({}, None)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "REJECTED_SIZE")
 
 
 if __name__ == "__main__":
