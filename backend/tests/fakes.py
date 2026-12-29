@@ -59,6 +59,9 @@ class FakeTable:
 class FakeS3:
     def __init__(self):
         self.aborted, self.completed, self.deleted, self.errors, self.on_abort = [], [], [], {}, None
+        self.completed_parts = []
+        self.parts = [{"PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"', "Size": 4096}]
+        self.presigned = []
         self.object_exists = True
 
     def _maybe_fail(self, name):
@@ -74,9 +77,20 @@ class FakeS3:
             raise ClientError("NoSuchUpload")
         self.aborted.append(kwargs["UploadId"])
 
+    def list_parts(self, **kwargs):
+        self._maybe_fail("list_parts")
+        marker = int(kwargs.get("PartNumberMarker", 0))
+        return {"Parts": [copy.deepcopy(p) for p in self.parts if p["PartNumber"] > marker],
+                "IsTruncated": False}
+
+    def generate_presigned_url(self, operation, Params, ExpiresIn):
+        self.presigned.append((operation, Params["PartNumber"], ExpiresIn))
+        return f"https://s3.example.test/{Params['PartNumber']}?signed=1"
+
     def complete_multipart_upload(self, **kwargs):
         self._maybe_fail("complete")
         self.completed.append(kwargs["UploadId"])
+        self.completed_parts.append(copy.deepcopy(kwargs["MultipartUpload"]["Parts"]))
 
     def list_objects_v2(self, **kwargs):
         if not self.object_exists:
