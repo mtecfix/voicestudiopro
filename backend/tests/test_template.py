@@ -12,6 +12,11 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("AllowSelfSignUp:\n    Type: String\n    Default: 'false'", TEMPLATE)
         self.assertNotIn("AllowAdminCreateUserOnly: false", TEMPLATE)
 
+    def test_upload_reconciliation_is_scheduled(self):
+        self.assertIn("Handler: backend.app.reconcile_handler", TEMPLATE)
+        self.assertIn("Schedule: rate(5 minutes)", TEMPLATE)
+        self.assertIn("- s3:AbortMultipartUpload", TEMPLATE)
+
     def test_old_object_versions_expire(self):
         self.assertIn("NoncurrentVersionExpiration", TEMPLATE)
 
