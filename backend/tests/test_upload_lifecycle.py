@@ -93,7 +93,7 @@ class UploadLifecycleTests(unittest.TestCase):
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "CONSENT_REVOKED")
-        self.assertEqual(self.s3.deleted, ["raw/key"])
+        self.assertEqual(self.s3.deleted, [("raw/key", "version-1")])
 
     def test_transient_s3_head_error_leaves_completion_for_retry(self):
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
