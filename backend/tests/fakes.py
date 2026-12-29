@@ -78,12 +78,12 @@ class FakeS3:
         self.completed.append(kwargs["UploadId"])
 
     def delete_object(self, **kwargs):
-        self.deleted.append(kwargs["Key"])
+        self.deleted.append((kwargs["Key"], kwargs.get("VersionId")))
 
     def head_object(self, **_):
         self._maybe_fail("head")
         return {"ContentLength": 4096, "ContentType": "audio/webm",
-                "Metadata": {"session-id": SESSION, "asset-id": ASSET}}
+                "Metadata": {"session-id": SESSION, "asset-id": ASSET}, "VersionId": "version-1"}
 
 
 def records(state="UPLOAD_PENDING", user="user-1"):
