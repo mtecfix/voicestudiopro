@@ -97,6 +97,40 @@ Creates a separate revocation item; the original record is retained. Repeated re
 
 Returns `201` with `sessionId`, `state` and `createdAt`. `speakerType` must be `own_voice` or `explicitly_authorized_speaker`.
 
+### Read dataset segment-completeness report
+
+`GET /v1/recording-sessions/{sessionId}/qa`
+
+Returns a caller-owned, deterministic completeness report for the four required capture segments (`segment-01` through `segment-04`). Only assets in `UPLOADED` count toward coverage. Pending uploads, rejected/canceled assets, missing segments and duplicate uploaded segments are reported separately.
+
+Example response:
+
+```json
+{
+  "sessionId": "opaque-session-id",
+  "reportVersion": 1,
+  "scope": "SEGMENT_COMPLETENESS_ONLY",
+  "status": "INCOMPLETE",
+  "coveragePercent": 50,
+  "completedSegmentCount": 2,
+  "requiredSegmentCount": 4,
+  "segments": [
+    { "segmentId": "segment-01", "state": "UPLOADED", "assetId": "opaque-asset-id" },
+    { "segmentId": "segment-02", "state": "PENDING", "assetId": "opaque-asset-id" },
+    { "segmentId": "segment-03", "state": "MISSING", "assetId": null },
+    { "segmentId": "segment-04", "state": "UPLOADED", "assetId": "opaque-asset-id" }
+  ],
+  "missingSegmentIds": ["segment-03"],
+  "pendingSegmentIds": ["segment-02"],
+  "retakeSegmentIds": [],
+  "duplicateSegmentIds": [],
+  "notEvaluated": ["duration", "codec", "sample_rate", "channels", "clipping", "silence", "speech_presence", "noise_floor"],
+  "generatedAt": "2026-12-29T00:00:00+00:00"
+}
+```
+
+`READY_FOR_AUDIO_QA` means all required segment IDs have an uploaded asset; it does not mean the audio has passed acoustic or provider-specific QA. This report does not decode media or evaluate duration, codec, sample rate, channels, clipping, silence, speech presence or noise. Those checks require the separate decoder-backed inspection workflow.
+
 ### Create multipart upload intent
 
 `POST /v1/recording-sessions/{sessionId}/assets`
