@@ -70,6 +70,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "UPLOAD_PENDING")
 
     def test_stale_completion_with_completed_object_is_recovered(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
         self.s3.complete_multipart_upload(Bucket=app.bucket, Key="raw/key", UploadId="up-1",
                                           MultipartUpload={"Parts": []})
@@ -103,6 +104,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "COMPLETING")
 
     def test_recent_completion_is_not_touched(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = app.now()
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["examined"], 0)
