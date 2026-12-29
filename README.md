@@ -86,6 +86,7 @@ The latest checked Application CI and secret-scan runs on the current main commi
 - [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
 - [Deployment guide](docs/DEPLOYMENT_GUIDE.md)
 - [Monitoring and recovery](docs/MONITORING_AND_RECOVERY.md)
+- [Browser upload recovery](docs/UPLOAD_RECOVERY.md)
 - [Development roadmap](docs/DEVELOPMENT_ROADMAP.md)
 
 ```bash
