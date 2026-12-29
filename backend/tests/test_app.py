@@ -278,5 +278,79 @@ class ConsentEndpointTests(unittest.TestCase):
         abort_upload.assert_not_called()
 
 
+class UploadCancellationTests(unittest.TestCase):
+    def event(self, session_id, asset_id):
+        return {
+            "routeKey": "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel",
+            "pathParameters": {"sessionId": session_id, "assetId": asset_id},
+            "requestContext": {
+                "http": {"method": "POST"},
+                "authorizer": {"jwt": {"claims": {"sub": "test-user"}}},
+            },
+            "body": "{}",
+        }
+
+    def test_pending_upload_is_aborted_and_marked_canceled(self):
+        from unittest.mock import patch
+        import uuid
+        session_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
+        session = {"consentId": str(uuid.uuid4())}
+        asset = {
+            "sessionId": session_id, "state": "UPLOAD_PENDING",
+            "objectKey": "raw/private/object", "uploadId": "private-upload-id",
+        }
+        with patch.object(app.table, "get_item", side_effect=[{"Item": session}, {"Item": asset}]), \
+             patch.object(app.table, "update_item") as update, \
+             patch.object(app.s3, "abort_multipart_upload") as abort:
+            result = app.handler(self.event(session_id, asset_id), None)
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"]), {"assetId": asset_id, "state": "CANCELED"})
+        abort.assert_called_once_with(Bucket=app.bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+        self.assertEqual(update.call_count, 2)
+        self.assertEqual(update.call_args_list[0].kwargs["ExpressionAttributeValues"][":canceling"], "CANCELING")
+        self.assertEqual(update.call_args_list[1].kwargs["ExpressionAttributeValues"][":canceled"], "CANCELED")
+
+    def test_repeated_cancellation_is_idempotent(self):
+        from unittest.mock import patch
+        import uuid
+        session_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": {"consentId": "consent"}},
+            {"Item": {"sessionId": session_id, "state": "CANCELED"}},
+        ]), patch.object(app.table, "update_item") as update, \
+             patch.object(app.s3, "abort_multipart_upload") as abort:
+            result = app.handler(self.event(session_id, asset_id), None)
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["state"], "CANCELED")
+        update.assert_not_called()
+        abort.assert_not_called()
+
+    def test_completed_asset_cannot_be_canceled(self):
+        from unittest.mock import patch
+        import uuid
+        session_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": {"consentId": "consent"}},
+            {"Item": {"sessionId": session_id, "state": "UPLOADED"}},
+        ]), patch.object(app.table, "update_item") as update, \
+             patch.object(app.s3, "abort_multipart_upload") as abort:
+            result = app.handler(self.event(session_id, asset_id), None)
+        self.assertEqual(result["statusCode"], 409)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "UPLOAD_NOT_PENDING")
+        update.assert_not_called()
+        abort.assert_not_called()
+
+    def test_cancellation_does_not_access_another_users_asset(self):
+        from unittest.mock import patch
+        import uuid
+        session_id, asset_id = str(uuid.uuid4()), str(uuid.uuid4())
+        with patch.object(app.table, "get_item", return_value={}) as get_item, \
+             patch.object(app.s3, "abort_multipart_upload") as abort:
+            result = app.handler(self.event(session_id, asset_id), None)
+        self.assertEqual(result["statusCode"], 404)
+        self.assertEqual(get_item.call_count, 2)
+        abort.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

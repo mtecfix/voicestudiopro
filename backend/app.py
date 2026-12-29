@@ -258,6 +258,63 @@ def handler(event, context):
                 "expiresInSeconds": 600,
             })
 
+        if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel":
+            session_id = path_parameters.get("sessionId", "")
+            asset_id = path_parameters.get("assetId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id) or not re.fullmatch(r"[0-9a-fA-F-]{36}", asset_id):
+                return response(400, {"error": {"code": "INVALID_ASSET_REFERENCE", "message": "Asset reference is invalid."}})
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            asset = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if not session or not asset or asset.get("sessionId") != session_id:
+                return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            state = asset.get("state")
+            if state == "CANCELED":
+                return response(200, {"assetId": asset_id, "state": "CANCELED"})
+            if state == "UPLOAD_PENDING":
+                try:
+                    table.update_item(
+                        Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                        UpdateExpression="SET #state = :canceling, updatedAt = :updated",
+                        ConditionExpression="#state = :pending",
+                        ExpressionAttributeNames={"#state": "state"},
+                        ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": now()},
+                    )
+                except Exception as exc:
+                    if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                        return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
+                    raise
+                state = "CANCELING"
+            if state != "CANCELING":
+                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "Only a pending multipart upload can be canceled."}})
+            try:
+                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+            except Exception as exc:
+                # A retry after S3 abort but before the DynamoDB state update is safe.
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
+                    raise
+            try:
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :canceled, updatedAt = :updated REMOVE expiresIn",
+                    ConditionExpression="#state = :canceling",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":canceled": "CANCELED", ":canceling": "CANCELING", ":updated": now()},
+                )
+            except Exception as exc:
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+                # An overlapping cancel request may have finished first; that is still success.
+                latest = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"}, ConsistentRead=True).get("Item")
+                if not latest or latest.get("state") != "CANCELED":
+                    raise
+            return response(200, {"assetId": asset_id, "state": "CANCELED"})
+
         if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets/{assetId}/complete":
             session_id = path_parameters.get("sessionId", "")
             asset_id = path_parameters.get("assetId", "")
@@ -274,21 +331,7 @@ def handler(event, context):
             if not session or not asset or asset.get("sessionId") != session_id:
                 return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
             if asset.get("state") != "UPLOAD_PENDING":
-                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is no longer pending."}})
-            revoked = table.get_item(
-                Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"},
-                ConsistentRead=True,
-            ).get("Item")
-            if revoked:
-                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
-                table.update_item(
-                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :state, updatedAt = :updated",
-                    ConditionExpression="#state = :pending",
-                    ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":pending": "UPLOAD_PENDING", ":updated": now()},
-                )
-                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
+                return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
             body = parse_body(event)
             supplied_parts = body.get("parts")
             if not isinstance(supplied_parts, list) or len(supplied_parts) != asset["partCount"]:
@@ -301,6 +344,32 @@ def handler(event, context):
                 if not isinstance(etag, str) or not re.fullmatch(r'"[0-9a-fA-F-]{16,80}"', etag):
                     return response(400, {"error": {"code": "INVALID_ETAG", "message": "An upload part ETag is missing or invalid."}})
                 normalized.append({"PartNumber": expected, "ETag": etag})
+            try:
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :completing, updatedAt = :updated",
+                    ConditionExpression="#state = :pending",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": now()},
+                )
+            except Exception as exc:
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
+                raise
+            revoked = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"},
+                ConsistentRead=True,
+            ).get("Item")
+            if revoked:
+                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ConditionExpression="#state = :completing",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":completing": "COMPLETING", ":updated": now()},
+                )
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             s3.complete_multipart_upload(
                 Bucket=bucket, Key=asset["objectKey"],
                 UploadId=asset["uploadId"],
@@ -314,8 +383,9 @@ def handler(event, context):
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                     UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ConditionExpression="#state = :completing",
                     ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":state": rejected_state, ":updated": now()},
+                    ExpressionAttributeValues={":state": rejected_state, ":completing": "COMPLETING", ":updated": now()},
                 )
                 message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
                 return response(400, {"error": {"code": validation_error, "message": message}})
@@ -323,9 +393,9 @@ def handler(event, context):
             table.update_item(
                 Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                 UpdateExpression="SET #state = :state, actualSizeBytes = :size, updatedAt = :updated REMOVE expiresIn",
-                ConditionExpression="#state = :pending",
+                ConditionExpression="#state = :completing",
                 ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":state": "UPLOADED", ":pending": "UPLOAD_PENDING", ":size": actual_size, ":updated": updated},
+                ExpressionAttributeValues={":state": "UPLOADED", ":completing": "COMPLETING", ":size": actual_size, ":updated": updated},
             )
             return response(200, {"assetId": asset_id, "state": "UPLOADED", "sizeBytes": actual_size})
 
