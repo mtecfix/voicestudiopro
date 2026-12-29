@@ -20,7 +20,7 @@ test("retains an opt-in audio Blob across reload and resumes only missing parts"
 
   await page.reload();
 
-  await page.route("https://api.example.test/v1/recording-sessions/session-e2e/assets/asset-e2e/resume", async (route) => {
+  await page.route("http://127.0.0.1:4173/v1/recording-sessions/session-e2e/assets/asset-e2e/resume", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -34,10 +34,20 @@ test("retains an opt-in audio Blob across reload and resumes only missing parts"
     });
   });
   await page.route("https://s3.example.test/part-2", async (route) => {
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "PUT, OPTIONS",
+      "Access-Control-Allow-Headers": "content-type",
+      "Access-Control-Expose-Headers": "ETag",
+    };
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: corsHeaders });
+      return;
+    }
     expect(route.request().method()).toBe("PUT");
-    await route.fulfill({ status: 200, headers: { ETag: '"part-two"' } });
+    await route.fulfill({ status: 200, headers: { ...corsHeaders, ETag: '"part-two"' } });
   });
-  await page.route("https://api.example.test/v1/recording-sessions/session-e2e/assets/asset-e2e/complete", async (route) => {
+  await page.route("http://127.0.0.1:4173/v1/recording-sessions/session-e2e/assets/asset-e2e/complete", async (route) => {
     expect(route.request().method()).toBe("POST");
     await route.fulfill({
       status: 200,
@@ -53,7 +63,7 @@ test("retains an opt-in audio Blob across reload and resumes only missing parts"
     const otherRecords = await store.listPendingUploads("different-user");
     const blobSize = ownRecords[0]?.blob.size ?? 0;
     const completed = await recovery.resumePendingUpload(
-      "https://api.example.test/v1",
+      "http://127.0.0.1:4173/v1",
       "synthetic-test-token",
       ownRecords[0],
     );
