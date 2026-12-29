@@ -403,6 +403,68 @@ def handler(event, context):
                 "expiresInSeconds": 600,
             })
 
+        if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets/{assetId}/resume":
+            session_id = path_parameters.get("sessionId", "")
+            asset_id = path_parameters.get("assetId", "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", session_id) or not re.fullmatch(r"[0-9a-fA-F-]{36}", asset_id):
+                return response(400, {"error": {"code": "INVALID_ASSET_REFERENCE", "message": "Asset reference is invalid."}})
+            session = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"SESSION#{session_id}"}, ConsistentRead=True,
+            ).get("Item")
+            asset = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"}, ConsistentRead=True,
+            ).get("Item")
+            if not session or not asset or asset.get("sessionId") != session_id:
+                return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            if asset.get("state") != "UPLOAD_PENDING":
+                return response(409, {"error": {"code": "UPLOAD_NOT_RESUMABLE", "message": "Only a pending multipart upload can be resumed."}})
+            revoked = table.get_item(
+                Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session['consentId']}"}, ConsistentRead=True,
+            ).get("Item")
+            if revoked:
+                return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
+            uploaded = {}
+            marker = 0
+            try:
+                while True:
+                    page = s3.list_parts(
+                        Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"],
+                        PartNumberMarker=marker,
+                    )
+                    for part in page.get("Parts", []):
+                        number = int(part.get("PartNumber", 0))
+                        etag = part.get("ETag")
+                        if 1 <= number <= int(asset["partCount"]) and isinstance(etag, str):
+                            uploaded[number] = etag
+                    if not page.get("IsTruncated"):
+                        break
+                    next_marker = page.get("NextPartNumberMarker")
+                    if next_marker is None or int(next_marker) <= marker:
+                        raise RuntimeError("S3 returned an invalid multipart part marker.")
+                    marker = int(next_marker)
+            except Exception as exc:
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") == "NoSuchUpload":
+                    return response(409, {"error": {"code": "UPLOAD_EXPIRED", "message": "The multipart upload is no longer available; cancel it and create a new upload intent."}})
+                raise
+            missing_parts = []
+            for number in range(1, int(asset["partCount"]) + 1):
+                if number in uploaded:
+                    continue
+                url = s3.generate_presigned_url(
+                    "upload_part",
+                    Params={"Bucket": bucket, "Key": asset["objectKey"],
+                            "UploadId": asset["uploadId"], "PartNumber": number},
+                    ExpiresIn=600,
+                )
+                missing_parts.append({"partNumber": number, "url": url})
+            return response(200, {
+                "assetId": asset_id,
+                "partSizeBytes": PART_BYTES,
+                "uploadedParts": [{"partNumber": n, "etag": uploaded[n]} for n in sorted(uploaded)],
+                "missingParts": missing_parts,
+                "expiresInSeconds": 600,
+            })
+
         if method == "POST" and route == "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel":
             session_id = path_parameters.get("sessionId", "")
             asset_id = path_parameters.get("assetId", "")
@@ -477,18 +539,35 @@ def handler(event, context):
                 return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
             if asset.get("state") != "UPLOAD_PENDING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
-            body = parse_body(event)
-            supplied_parts = body.get("parts")
-            if not isinstance(supplied_parts, list) or len(supplied_parts) != asset["partCount"]:
-                return response(400, {"error": {"code": "INVALID_PART_LIST", "message": "The completed part list does not match the upload intent."}})
-            normalized = []
-            for expected, part in enumerate(supplied_parts, start=1):
-                if not isinstance(part, dict) or part.get("partNumber") != expected:
-                    return response(400, {"error": {"code": "INVALID_PART_LIST", "message": "Upload parts must be sequential."}})
-                etag = part.get("etag")
-                if not isinstance(etag, str) or not re.fullmatch(r'"[0-9a-fA-F-]{16,80}"', etag):
-                    return response(400, {"error": {"code": "INVALID_ETAG", "message": "An upload part ETag is missing or invalid."}})
-                normalized.append({"PartNumber": expected, "ETag": etag})
+            # S3 is authoritative: never trust client-supplied ETags or part completion claims.
+            uploaded = {}
+            marker = 0
+            try:
+                while True:
+                    page = s3.list_parts(
+                        Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"],
+                        PartNumberMarker=marker,
+                    )
+                    for part in page.get("Parts", []):
+                        number = int(part.get("PartNumber", 0))
+                        etag = part.get("ETag")
+                        if 1 <= number <= int(asset["partCount"]) and isinstance(etag, str):
+                            uploaded[number] = etag
+                    if not page.get("IsTruncated"):
+                        break
+                    next_marker = page.get("NextPartNumberMarker")
+                    if next_marker is None or int(next_marker) <= marker:
+                        raise RuntimeError("S3 returned an invalid multipart part marker.")
+                    marker = int(next_marker)
+            except Exception as exc:
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") == "NoSuchUpload":
+                    return response(409, {"error": {"code": "UPLOAD_EXPIRED", "message": "The multipart upload is no longer available."}})
+                raise
+            missing = [number for number in range(1, int(asset["partCount"]) + 1) if number not in uploaded]
+            if missing:
+                return response(409, {"error": {"code": "UPLOAD_PARTS_INCOMPLETE", "message": "One or more upload parts are missing.", "missingPartNumbers": missing}})
+            normalized = [{"PartNumber": number, "ETag": uploaded[number]}
+                          for number in range(1, int(asset["partCount"]) + 1)]
             try:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
