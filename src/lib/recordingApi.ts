@@ -57,6 +57,14 @@ export interface CompletedAsset {
   sizeBytes: number;
 }
 
+export interface ResumedUpload {
+  assetId: string;
+  partSizeBytes: number;
+  uploadedParts: Array<{ partNumber: number; etag: string }>;
+  missingParts: UploadPart[];
+  expiresInSeconds: number;
+}
+
 export class RecordingApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
@@ -119,27 +127,34 @@ export function createUploadIntent(
   );
 }
 
-export async function uploadAudioBlob(
-  intent: UploadIntent,
+export async function uploadAudioParts(
+  partSizeBytes: number,
+  parts: UploadPart[],
   blob: Blob,
   onProgress?: (uploadedBytes: number, totalBytes: number) => void,
 ) {
   if (!blob.size || blob.size > 200 * 1024 * 1024) {
     throw new Error("Audio must be between 1 byte and 200 MiB.");
   }
-  const expectedParts = Math.ceil(blob.size / intent.partSizeBytes);
-  if (intent.partSizeBytes < 5 * 1024 * 1024 || intent.parts.length !== expectedParts) {
-    throw new Error("Upload intent does not match the audio size.");
+  const expectedParts = Math.ceil(blob.size / partSizeBytes);
+  if (partSizeBytes < 5 * 1024 * 1024 || !Array.isArray(parts)) {
+    throw new Error("Upload plan does not match the audio size.");
   }
-  if (intent.parts.some((part, index) => part.partNumber !== index + 1 || !part.url.startsWith("https://"))) {
-    throw new Error("Upload intent contains an invalid part sequence or URL.");
+  const seen = new Set<number>();
+  for (const part of parts) {
+    if (!Number.isInteger(part.partNumber) || part.partNumber < 1 ||
+        part.partNumber > expectedParts || seen.has(part.partNumber) ||
+        !part.url.startsWith("https://")) {
+      throw new Error("Upload plan contains an invalid part number or URL.");
+    }
+    seen.add(part.partNumber);
   }
 
   const completedParts: Array<{ partNumber: number; etag: string }> = [];
   let uploadedBytes = 0;
-  for (const part of intent.parts) {
-    const start = (part.partNumber - 1) * intent.partSizeBytes;
-    const chunk = blob.slice(start, Math.min(start + intent.partSizeBytes, blob.size));
+  for (const part of [...parts].sort((a, b) => a.partNumber - b.partNumber)) {
+    const start = (part.partNumber - 1) * partSizeBytes;
+    const chunk = blob.slice(start, Math.min(start + partSizeBytes, blob.size));
     const result = await fetch(part.url, {
       method: "PUT",
       body: chunk,
@@ -153,6 +168,32 @@ export async function uploadAudioBlob(
     onProgress?.(uploadedBytes, blob.size);
   }
   return completedParts;
+}
+
+export async function uploadAudioBlob(
+  intent: UploadIntent,
+  blob: Blob,
+  onProgress?: (uploadedBytes: number, totalBytes: number) => void,
+) {
+  const expectedParts = Math.ceil(blob.size / intent.partSizeBytes);
+  if (intent.parts.length !== expectedParts ||
+      intent.parts.some((part, index) => part.partNumber !== index + 1)) {
+    throw new Error("Upload intent does not match the audio size.");
+  }
+  return uploadAudioParts(intent.partSizeBytes, intent.parts, blob, onProgress);
+}
+
+export function resumeAudioUpload(
+  baseUrl: string,
+  accessToken: string,
+  sessionId: string,
+  assetId: string,
+) {
+  return request<ResumedUpload>(
+    baseUrl, accessToken,
+    `/recording-sessions/${encodeURIComponent(sessionId)}/assets/${encodeURIComponent(assetId)}/resume`,
+    {},
+  );
 }
 
 export function completeAudioUpload(

@@ -8,6 +8,7 @@ import app
 
 CANCEL = "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel"
 COMPLETE = "POST /recording-sessions/{sessionId}/assets/{assetId}/complete"
+RESUME = "POST /recording-sessions/{sessionId}/assets/{assetId}/resume"
 PARTS = {"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"'}]}
 KEY = ("USER#user-1", f"ASSET#{ASSET}")
 
@@ -28,6 +29,59 @@ class UploadLifecycleTests(unittest.TestCase):
 
     def state(self):
         return self.table.items[KEY]["state"]
+
+    def test_resume_returns_fresh_urls_only_for_missing_parts(self):
+        self.table.items[KEY]["partCount"] = 3
+        self.s3.parts = [
+            {"PartNumber": 1, "ETag": '"part-one-etag"', "Size": 8 * 1024 * 1024},
+            {"PartNumber": 3, "ETag": '"part-three-etag"', "Size": 4096},
+        ]
+        status, payload = self.call(RESUME)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["uploadedParts"], [
+            {"partNumber": 1, "etag": '"part-one-etag"'},
+            {"partNumber": 3, "etag": '"part-three-etag"'},
+        ])
+        self.assertEqual([p["partNumber"] for p in payload["missingParts"]], [2])
+        self.assertEqual(self.s3.presigned, [("upload_part", 2, 600)])
+        self.assertNotIn("uploadId", payload)
+        self.assertNotIn("objectKey", payload)
+
+    def test_resume_rejects_wrong_session_and_non_pending_state(self):
+        self.assertEqual(self.call(RESUME, session=OTHER_SESSION)[0], 404)
+        self.table.items[KEY]["state"] = "COMPLETING"
+        self.assertEqual(self.call(RESUME)[0], 409)
+        self.assertEqual(self.s3.presigned, [])
+
+    def test_resume_rejects_revoked_consent(self):
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.assertEqual(self.call(RESUME)[0], 403)
+        self.assertEqual(self.s3.presigned, [])
+
+    def test_resume_reports_expired_multipart_upload(self):
+        self.s3.errors["list_parts"] = ClientError("NoSuchUpload")
+        status, payload = self.call(RESUME)
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"]["code"], "UPLOAD_EXPIRED")
+
+    def test_completion_uses_s3_etags_not_client_supplied_values(self):
+        forged = {"parts": [{"partNumber": 1, "etag": '"forged-client-etag"'}]}
+        status, payload = self.call(COMPLETE, body=forged)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["state"], "UPLOADED")
+        self.assertEqual(self.s3.completed_parts, [[{
+            "PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"'
+        }]])
+
+    def test_completion_rejects_missing_s3_parts_without_completing(self):
+        self.s3.parts = []
+        status, payload = self.call(COMPLETE)
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"]["code"], "UPLOAD_PARTS_INCOMPLETE")
+        self.assertEqual(payload["error"]["missingPartNumbers"], [1])
+        self.assertEqual(self.s3.completed, [])
+        self.assertEqual(self.state(), "UPLOAD_PENDING")
 
     def test_concurrent_cancellations_both_succeed(self):
         inner = []

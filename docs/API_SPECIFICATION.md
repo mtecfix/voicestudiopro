@@ -9,6 +9,7 @@ Base path: /v1. All routes require a valid Cognito JWT unless explicitly documen
 | GET | /recording-sessions/{sessionId} | Read status |
 | PATCH | /recording-sessions/{sessionId} | Update allowed metadata |
 | POST | /recording-sessions/{sessionId}/assets | Create upload intent |
+| POST | /recording-sessions/{sessionId}/assets/{assetId}/resume | Refresh URLs for missing parts |
 | POST | /recording-sessions/{sessionId}/assets/{assetId}/complete | Complete upload |
 | POST | /recording-sessions/{sessionId}/qa | Start/re-run QA |
 | GET | /recording-sessions/{sessionId}/qa | Read QA report |
@@ -116,15 +117,27 @@ Upload each part to its corresponding URL using HTTP PUT. Capture each response'
 
 `POST /v1/recording-sessions/{sessionId}/assets/{assetId}/complete`
 
+The request body may be empty. The backend obtains the authoritative ordered part list directly from S3 `ListParts`; client-supplied ETags are not trusted. If one or more parts are missing, the API returns `409 UPLOAD_PARTS_INCOMPLETE` and a `missingPartNumbers` array without attempting completion. A missing multipart upload returns `409 UPLOAD_EXPIRED`.
+
+Returns `200` with asset state and actual byte size after S3 completion. The backend verifies actual byte size, normalized content type, and S3 object metadata (`session-id` and `asset-id`) against the upload intent. A size mismatch is marked `REJECTED_SIZE`; a content-type or object-metadata mismatch is marked `REJECTED_METADATA`. Rejected objects remain private in S3 and require an explicit retention/deletion workflow; this endpoint does not claim to sanitize or decode the media.
+
+### Resume multipart upload
+
+`POST /v1/recording-sessions/{sessionId}/assets/{assetId}/resume`
+
+The request body may be empty. The authenticated backend checks session and asset ownership, pending state, and consent revocation, then calls S3 `ListParts`. It returns the part numbers and ETags already accepted by S3, plus fresh short-lived presigned URLs for missing parts only:
+
 ```json
 {
-  "parts": [
-    { "partNumber": 1, "etag": "\"etag-from-s3-response\"" }
-  ]
+  "assetId": "opaque-asset-id",
+  "partSizeBytes": 8388608,
+  "uploadedParts": [{ "partNumber": 1, "etag": "\"etag-from-s3\"" }],
+  "missingParts": [{ "partNumber": 2, "url": "SHORT_LIVED_PRESIGNED_URL" }],
+  "expiresInSeconds": 600
 }
 ```
 
-Returns `200` with asset state and actual byte size after S3 completion. The backend verifies the actual byte size, normalized content type, and S3 object metadata (`session-id` and `asset-id`) against the upload intent. A size mismatch is marked `REJECTED_SIZE`; a content-type or object-metadata mismatch is marked `REJECTED_METADATA`. Rejected objects remain private in S3 and require an explicit retention/deletion workflow; this endpoint does not claim to sanitize or decode the media. This endpoint expects the complete ordered part list.
+The response never exposes the S3 object key or multipart upload ID. Only `UPLOAD_PENDING` assets can be resumed. A revoked consent returns `403 CONSENT_REVOKED`; an expired/aborted multipart upload returns `409 UPLOAD_EXPIRED`. The browser must retain or reacquire the original audio Blob before it can upload missing parts; this API does not persist raw audio in the browser or server.
 
 ### Authorization and limitations
 
@@ -139,4 +152,4 @@ Cancels only an upload whose asset state is `UPLOAD_PENDING`. The backend verifi
 
 Requests for uploaded, rejected, completing, or otherwise non-pending assets return `409 UPLOAD_NOT_PENDING`; completed objects are not deleted by this route. Cancellation and completion both claim the asset with conditional DynamoDB state transitions (`UPLOAD_PENDING` to `CANCELING` or `COMPLETING`) before performing the S3 operation, so only one operation can claim a pending upload. S3 `NoSuchUpload` during a cancellation retry is treated as an already-aborted upload.
 
-The completion operation currently has no automatic recovery for a Lambda failure after it claims `COMPLETING`; such an asset remains non-cancelable and requires a future reconciliation workflow. The route does not delete completed S3 object versions, change consent records, or replace the bucket's one-day incomplete-multipart lifecycle rule.
+A scheduled reconciliation process recovers stale `COMPLETING` and `CANCELING` assets. The resume API does not restore a missing browser Blob; persistent browser-side audio retention and user-controlled resume UI remain separate work. The route does not delete completed S3 object versions, change consent records, or replace the bucket's one-day incomplete-multipart lifecycle rule.
