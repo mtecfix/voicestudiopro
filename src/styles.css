@@ -168,3 +168,33 @@ input[type="radio"],input[type="checkbox"] { accent-color:#25836a;width:16px;hei
   line-height: 1.45;
   margin-top: 0.2rem;
 }
+
+
+.recovery-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e2eae5;
+  border-radius: 8px;
+  background: #fff;
+  color: #536678;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.recovery-choice input { flex: none; margin-top: 2px; }
+.recovery-choice span { display: flex; flex-direction: column; gap: 4px; }
+.recovery-choice strong { color: #315b4b; font-size: 11px; }
+.recovery-choice small { color: #7b8994; font-size: 10px; line-height: 1.55; }
+.pending-upload-list { display: flex; flex-direction: column; gap: 9px; padding-top: 12px; border-top: 1px solid #e8eeea; }
+.pending-upload-list > strong { color: #43596b; font-size: 11px; }
+.pending-upload-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid #e8eeea; border-radius: 7px; background: #fff; }
+.pending-upload-row > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pending-upload-row b { color: #43596b; font-size: 11px; }
+.pending-upload-row small { color: #84919b; font-size: 9px; }
+.pending-upload-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.pending-upload-actions .text-button { padding: 7px; font-size: 10px; }
+@media (max-width: 560px) {
+  .pending-upload-row { align-items: flex-start; flex-direction: column; }
+  .pending-upload-actions { justify-content: flex-start; }
+}
