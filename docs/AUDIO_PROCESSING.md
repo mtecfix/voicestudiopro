@@ -53,3 +53,8 @@ Use opaque IDs. Do not log audio, transcripts, waveform data or personal details
 ## Current implemented boundary
 
 Upload completion now checks object size, content type, S3 metadata and the first 64 bytes of the file header. The same signature check is applied during stale completion reconciliation. Unsupported or mismatched signatures are marked REJECTED_FORMAT. This does not decode the stream, verify duration/sample rate/channels, scan for malware, or measure speech. Those remain part of the decoder-backed asynchronous worker and are not implemented yet.
+
+
+## Dataset completeness report
+
+The authenticated session QA endpoint currently reports only whether all four required guided segment IDs have an uploaded asset. It distinguishes uploaded, pending, missing, rejected/retake and duplicate segments and returns a deterministic coverage percentage. A status of READY_FOR_AUDIO_QA means the dataset is complete enough to enter deeper inspection; it is not a claim that the recordings are technically or acoustically suitable. Duration, codec, sample rate, channels, clipping, silence, speech presence and noise remain unevaluated until the decoder-backed worker is implemented.
