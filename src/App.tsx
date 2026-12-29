@@ -477,6 +477,19 @@ export default function App() {
             <div><div className="eyebrow">YOUR VOICE WORKSPACE</div><h2>{step === "consent" ? "Before we begin" : step === "setup" ? "Set up your microphone" : step === "record" ? "Guided voice capture" : "Review your recordings"}</h2></div>
             <div className="session-tag"><span className="live-dot" /> SESSION IN PROGRESS</div>
           </div>
+          {cognitoConfigured && pendingUploads.length > 0 && <div className="upload-card recovery-card">
+            <div><strong>Interrupted uploads saved on this device</strong><p className="muted">These audio copies belong to the signed-in account and can be resumed without recording again.</p></div>
+            {pendingUploads.map((item) => <div className="pending-upload-row" key={item.assetId}>
+              <div><b>{item.segmentId}</b><small>{(item.blob.size / (1024 * 1024)).toFixed(1)} MiB · expires {new Date(item.expiresAt).toLocaleString()}</small></div>
+              <div className="pending-upload-actions">
+                <button className="secondary-button compact" disabled={Boolean(recoveringAssetId)} onClick={() => { void resumeSavedUpload(item); }}>{recoveringAssetId === item.assetId ? "Resuming…" : "Resume upload"}</button>
+                <button className="text-button" disabled={Boolean(recoveringAssetId)} onClick={() => { void discardSavedUpload(item); }}>Remove local copy</button>
+              </div>
+            </div>)}
+            {uploadState === "uploading" && <div className="upload-track"><span style={{ width: uploadProgress + "%" }} /></div>}
+            {uploadState === "uploading" && <span className="upload-caption">{uploadProgress}% uploaded</span>}
+            {uploadError && <div className="error-message" role="alert">{uploadError}</div>}
+          </div>}
 
           {step === "consent" && <div className="panel consent-panel">
             <div className="panel-icon"><ShieldCheck size={23} /></div>
@@ -533,16 +546,6 @@ export default function App() {
               {uploadState === "uploading" && <div className="upload-track"><span style={{ width: uploadProgress + "%" }} /></div>}
               {uploadState === "uploading" && <span className="upload-caption">{uploadProgress}% uploaded</span>}
               {uploadError && <div className="error-message" role="alert">{uploadError}</div>}
-              {pendingUploads.length > 0 && <div className="pending-upload-list">
-                <strong>Interrupted uploads on this device</strong>
-                {pendingUploads.map((item) => <div className="pending-upload-row" key={item.assetId}>
-                  <div><b>{item.segmentId}</b><small>{(item.blob.size / (1024 * 1024)).toFixed(1)} MiB · saved {new Date(item.createdAt).toLocaleString()}</small></div>
-                  <div className="pending-upload-actions">
-                    <button className="secondary-button compact" disabled={Boolean(recoveringAssetId)} onClick={() => { void resumeSavedUpload(item); }}>{recoveringAssetId === item.assetId ? "Resuming…" : "Resume"}</button>
-                    <button className="text-button" disabled={Boolean(recoveringAssetId)} onClick={() => { void discardSavedUpload(item); }}>Remove copy</button>
-                  </div>
-                </div>)}
-              </div>}
             </div>}
             <button className="secondary-button" onClick={exportSessionManifest}>Export session manifest <UploadCloud size={16} /></button>
             <button className="primary-button" onClick={() => { setPromptIndex(0); setStep("record"); }}>Back to recordings <ArrowLeft size={16} /></button>
