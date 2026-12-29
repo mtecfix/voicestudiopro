@@ -57,6 +57,14 @@ export interface CompletedAsset {
   sizeBytes: number;
 }
 
+export interface ResumedUpload {
+  assetId: string;
+  partSizeBytes: number;
+  uploadedParts: Array<{ partNumber: number; etag: string }>;
+  missingParts: UploadPart[];
+  expiresInSeconds: number;
+}
+
 export class RecordingApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
@@ -153,6 +161,19 @@ export async function uploadAudioBlob(
     onProgress?.(uploadedBytes, blob.size);
   }
   return completedParts;
+}
+
+export function resumeAudioUpload(
+  baseUrl: string,
+  accessToken: string,
+  sessionId: string,
+  assetId: string,
+) {
+  return request<ResumedUpload>(
+    baseUrl, accessToken,
+    `/recording-sessions/${encodeURIComponent(sessionId)}/assets/${encodeURIComponent(assetId)}/resume`,
+    {},
+  );
 }
 
 export function completeAudioUpload(
