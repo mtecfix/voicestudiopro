@@ -43,7 +43,7 @@ The latest checked Application CI and secret-scan runs on the current main commi
 - PR #11 adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion.
 - PR #12 (this branch, stacked on PR #11) adds opt-in, user-scoped IndexedDB retention for pending audio, 24-hour expiry on next app open, a signed-in recovery panel, missing-part retry, and explicit local-copy removal. Local copies are not separately encrypted and are cleared on sign-out when browser storage is available.
 - End-to-end checksum/integrity verification is not implemented.
-- Uploaded media is checked for size, declared content type and object metadata only. It is not decoded, malware-scanned or assessed for speech presence.
+- Uploaded media is checked for size, declared content type, object metadata and a bounded 64-byte container signature. It is not decoded, malware-scanned or assessed for speech presence.
 - No asynchronous media QA, quarantine workflow or dataset coverage scoring.
 - No complete retention, version-aware deletion, deletion verification or audit-event lifecycle.
 - No provider-backed voice-profile provisioning or profile-management API.
