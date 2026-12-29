@@ -80,6 +80,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.table.items[KEY]["actualSizeBytes"], 4096)
 
     def test_stale_completion_without_object_is_aborted_and_failed(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
         self.s3.errors["head"] = ClientError("NoSuchKey")
         result = app.reconcile_handler({}, None)
@@ -88,6 +89,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.s3.aborted, ["up-1"])
 
     def test_revoked_consent_deletes_completed_object_during_recovery(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
         self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
@@ -97,6 +99,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.s3.deleted, [("raw/key", "version-1")])
 
     def test_transient_s3_head_error_leaves_completion_for_retry(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
         self.s3.errors["head"] = ClientError("InternalError")
         result = app.reconcile_handler({}, None)
@@ -111,6 +114,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "COMPLETING")
 
     def test_stale_completion_with_invalid_object_is_rejected(self):
+        self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
         self.s3.head_object = lambda **_: {"ContentLength": 12, "ContentType": "audio/webm",
                                            "Metadata": {"session-id": app.SESSION if hasattr(app, "SESSION") else "11111111-1111-1111-1111-111111111111",
