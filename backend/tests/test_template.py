@@ -17,6 +17,7 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("Schedule: rate(5 minutes)", TEMPLATE)
         self.assertIn("- s3:AbortMultipartUpload", TEMPLATE)
         self.assertIn("- s3:ListBucket", TEMPLATE)
+        self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
         self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
     def test_old_object_versions_expire(self):
