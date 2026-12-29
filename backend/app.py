@@ -122,7 +122,10 @@ def reconcile_handler(event, context):
                     ConsistentRead=True,
                 ).get("Item"))
                 if revoked:
-                    s3.delete_object(Bucket=bucket, Key=asset["objectKey"], VersionId=head.get("VersionId")) if head.get("VersionId") else s3.delete_object(Bucket=bucket, Key=asset["objectKey"])
+                    if head.get("VersionId"):
+                        s3.delete_object(Bucket=bucket, Key=asset["objectKey"], VersionId=head["VersionId"])
+                    else:
+                        s3.delete_object(Bucket=bucket, Key=asset["objectKey"])
                     target_state = "CONSENT_REVOKED"
                     size = None
                 else:
