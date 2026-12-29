@@ -90,6 +90,7 @@ The latest checked Application CI and secret-scan runs on the current main commi
 - [Monitoring and recovery](docs/MONITORING_AND_RECOVERY.md)
 - [Browser upload recovery](docs/UPLOAD_RECOVERY.md)
 - [Implementation PR plan and external gates](docs/IMPLEMENTATION_PR_PLAN.md)
+- [Decoder runtime decision](docs/DECODER_RUNTIME_DECISION.md)
 - [Development roadmap](docs/DEVELOPMENT_ROADMAP.md)
 
 ```bash
