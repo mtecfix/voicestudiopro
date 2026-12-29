@@ -56,9 +56,22 @@ class FakeTable:
         return self.pages.pop(0) if self.pages else {"Items": []}
 
 
+class FakeBody:
+    def __init__(self, content):
+        self.content = content
+        self.closed = False
+
+    def read(self, _size=-1):
+        return self.content
+
+    def close(self):
+        self.closed = True
+
+
 class FakeS3:
     def __init__(self):
         self.aborted, self.completed, self.deleted, self.errors, self.on_abort = [], [], [], {}, None
+        self.media_header = b"\x1a\x45\xdf\xa3" + b"\x00" * 60
         self.completed_parts = []
         self.parts = [{"PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"', "Size": 4096}]
         self.presigned = []
@@ -104,6 +117,11 @@ class FakeS3:
         self._maybe_fail("head")
         return {"ContentLength": 4096, "ContentType": "audio/webm",
                 "Metadata": {"session-id": SESSION, "asset-id": ASSET}, "VersionId": "version-1"}
+
+    def get_object(self, **kwargs):
+        self._maybe_fail("get")
+        self.last_get_range = kwargs.get("Range")
+        return {"Body": FakeBody(self.media_header)}
 
 
 def records(state="UPLOAD_PENDING", user="user-1"):

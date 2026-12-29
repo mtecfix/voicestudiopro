@@ -64,6 +64,36 @@ def validate_uploaded_object(head, asset, session_id, asset_id):
         return "MEDIA_METADATA_MISMATCH"
     return None
 
+def validate_media_signature(content_type, header):
+    """Check only the container/file signature; this does not decode or sanitize media."""
+    media_type = str(content_type or "").split(";", 1)[0].strip().lower()
+    if not isinstance(header, (bytes, bytearray)):
+        return False
+    if media_type == "audio/webm":
+        return header.startswith(b"\x1a\x45\xdf\xa3")
+    if media_type == "audio/mp4":
+        return len(header) >= 12 and header[4:8] == b"ftyp"
+    if media_type == "audio/mpeg":
+        return header.startswith(b"ID3") or (
+            len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0
+        )
+    if media_type in {"audio/wav", "audio/x-wav"}:
+        return len(header) >= 12 and header[:4] in {b"RIFF", b"RF64"} and header[8:12] == b"WAVE"
+    return False
+
+
+def read_media_header(object_key):
+    result = s3.get_object(Bucket=bucket, Key=object_key, Range="bytes=0-63")
+    body = result.get("Body")
+    if body is None:
+        raise RuntimeError("S3 did not return the requested media header.")
+    try:
+        return body.read(64)
+    finally:
+        close = getattr(body, "close", None)
+        if callable(close):
+            close()
+
 
 
 def reconcile_handler(event, context):
@@ -179,8 +209,17 @@ def reconcile_handler(event, context):
                         )
                         size = None
                     else:
-                        target_state = "UPLOADED"
-                        size = int(head.get("ContentLength", 0))
+                        try:
+                            header = read_media_header(object_key)
+                        except Exception:
+                            failed += 1
+                            continue
+                        if not validate_media_signature(asset.get("contentType"), header):
+                            target_state = "REJECTED_FORMAT"
+                            size = None
+                        else:
+                            target_state = "UPLOADED"
+                            size = int(head.get("ContentLength", 0))
 
             values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
             update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
@@ -613,6 +652,16 @@ def handler(event, context):
                 )
                 message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
                 return response(400, {"error": {"code": validation_error, "message": message}})
+            header = read_media_header(asset["objectKey"])
+            if not validate_media_signature(asset.get("contentType"), header):
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ConditionExpression="#state = :completing",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": "REJECTED_FORMAT", ":completing": "COMPLETING", ":updated": now()},
+                )
+                return response(400, {"error": {"code": "MEDIA_SIGNATURE_MISMATCH", "message": "The uploaded file header does not match its declared audio format."}})
             updated = now()
             table.update_item(
                 Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},

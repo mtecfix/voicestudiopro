@@ -17,24 +17,28 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 ## Remaining implementation sequence
 
-### PR #13 — Asynchronous media-inspection intake and quarantine boundary
-- Add an S3 ObjectCreated -> EventBridge -> SQS -> Lambda workflow with a dead-letter queue and bounded retries.
+### PR #13 — Bounded server-side media signature validation
+- Read only the first 64 bytes from S3 after multipart completion.
+- Check the WebM EBML, MP4 ftyp, MPEG/ID3 and WAV RIFF/RF64 signatures against the declared content type.
+- Apply the same checks during stale completion reconciliation so recovery cannot bypass validation.
+- Mark mismatched files REJECTED_FORMAT and keep them private; add synthetic fixtures and transient-read retry tests.
+
+**Exit:** malformed or mismatched file headers cannot become UPLOADED. This is not decoding, malware scanning or speech QA.
+
+### PR #14 — Asynchronous decoder-backed media inspection runtime
+- Add an S3 ObjectCreated -> EventBridge -> SQS -> isolated worker workflow with a dead-letter queue and bounded retries.
 - Resolve each object to its owner/session/asset record using the exact raw/{owner}/{session}/{asset} key.
-- Re-check consent, object version, metadata, declared size and media signature.
-- Make transitions idempotent and prevent any downstream profile/provider workflow from consuming an uninspected asset.
-- Keep invalid or revoked objects inaccessible and record a clear terminal reason.
-- Add synthetic WAV/MP3/MP4/WebM header fixtures, event replay tests, DLQ policy tests and least-privilege IAM assertions.
-
-**Exit:** every completed upload enters a durable inspection state; duplicate or early S3 events cannot corrupt the asset lifecycle.
-
-### PR #14 — Decoder-backed media inspection runtime
-- Add bounded decoding and authoritative duration, codec, sample-rate and channel extraction.
+- Re-check consent, object version, metadata and state before decoding.
+- Extract duration, codec, sample rate and channels under strict resource limits.
 - Enforce per-asset byte, duration, stream-count and decode-time limits.
 - Run decoding in an isolated runtime; never decode untrusted uploads in the public API Lambda.
 - Produce compact QA metadata only; never log or persist raw waveforms/transcripts by default.
-- Add malformed/truncated/container-bomb fixtures and timeout/resource-limit tests.
+- Prevent any downstream profile/provider workflow from consuming an asset until inspection is complete.
+- Add event replay, duplicate-event, malformed media, DLQ and least-privilege IAM tests.
 
 **Decision needed before implementation:** select the decoder runtime (container-based Fargate task, managed MediaConvert workflow, or an approved Lambda layer), target AWS region, expected throughput, and monthly cost ceiling. A header-only parser is not a substitute for this PR.
+
+**Exit:** every completed upload enters a durable, decoder-backed inspection state; duplicate or early S3 events cannot corrupt the asset lifecycle.
 
 ### PR #15 — Dataset QA and retake guidance
 - Aggregate per-asset technical QA and required-segment coverage.
