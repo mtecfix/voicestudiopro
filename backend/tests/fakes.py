@@ -40,7 +40,7 @@ class FakeTable:
         if not item or item["state"] != expected:
             raise ClientError("ConditionalCheckFailedException")
         item["state"] = ExpressionAttributeValues.get(":target", ExpressionAttributeValues.get(":state",
-                            ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":completing", item["state"]))))
+                            ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":canceling", ExpressionAttributeValues.get(":completing", item["state"])))))
         if ":updated" in ExpressionAttributeValues:
             item["updatedAt"] = ExpressionAttributeValues[":updated"]
         if ":size" in ExpressionAttributeValues:
