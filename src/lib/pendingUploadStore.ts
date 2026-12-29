@@ -39,7 +39,7 @@ function withStore<T>(
 ): Promise<T> {
   return openDatabase().then((database) => new Promise<T>((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, mode);
-    let result: T;
+    let result: T | undefined;
     let resultReady = false;
     const setResult = (value: T) => {
       result = value;
@@ -48,7 +48,7 @@ function withStore<T>(
     operation(transaction.objectStore(STORE_NAME), setResult, reject);
     transaction.oncomplete = () => {
       database.close();
-      if (resultReady) resolve(result);
+      if (resultReady) resolve(result as T);
       else reject(new Error("Local upload recovery transaction completed without a result."));
     };
     transaction.onerror = () => {
