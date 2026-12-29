@@ -25,7 +25,16 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 **Exit:** malformed or mismatched file headers cannot become UPLOADED. This is not decoding, malware scanning or speech QA.
 
-### PR #14 — Asynchronous decoder-backed media inspection runtime
+### PR #14 — Dataset segment completeness report
+- Add an authenticated report for the four required guided segment IDs.
+- Count only uploaded assets toward coverage and separately report pending, missing, rejected/retake and duplicate segments.
+- Return an explicit READY_FOR_AUDIO_QA state only when all required segments are uploaded.
+- Display coverage and retake guidance in the browser after upload/resume.
+- Add owner-isolation, duplicate, pagination and state-mapping tests.
+
+**Exit:** users and downstream workflows can determine whether all required capture segments exist. This report does not evaluate acoustic quality, media duration or provider acceptance.
+
+### PR #15 — Asynchronous decoder-backed media inspection runtime
 - Add an S3 ObjectCreated -> EventBridge -> SQS -> isolated worker workflow with a dead-letter queue and bounded retries.
 - Resolve each object to its owner/session/asset record using the exact raw/{owner}/{session}/{asset} key.
 - Re-check consent, object version, metadata and state before decoding.
@@ -40,7 +49,7 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 **Exit:** every completed upload enters a durable, decoder-backed inspection state; duplicate or early S3 events cannot corrupt the asset lifecycle.
 
-### PR #15 — Dataset QA and retake guidance
+### PR #16 — Acoustic dataset QA and retake guidance
 - Aggregate per-asset technical QA and required-segment coverage.
 - Add deterministic completeness, duration, level, clipping, silence and speech-presence findings.
 - Define configurable thresholds separately from provider-specific acceptance rules.
@@ -49,7 +58,7 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 **Exit:** the user can see why a dataset is or is not ready, without the app claiming a provider acceptance guarantee.
 
-### PR #16 — Consent lifecycle, retention and deletion evidence
+### PR #17 — Consent lifecycle, retention and deletion evidence
 - Add append-only audit events for consent, upload, access, revocation, deletion and provider actions.
 - On revocation, block new uploads/resumes/submissions and schedule deletion of source/derived objects.
 - Track version-aware S3 deletion, retries, verification and terminal outcomes.
@@ -58,7 +67,7 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 **Decision needed:** approved consent wording/purposes, applicable jurisdictions, retention period, backup treatment, and any provider-specific retention/deletion commitments. The code can implement a configurable framework, but must not invent legal policy.
 
-### PR #17 — Non-production AWS integration validation
+### PR #18 — Non-production AWS integration validation
 - Add SAM lint/validate and template policy checks to CI.
 - Provision an isolated test stack and run Cognito JWT, DynamoDB, S3 multipart, SQS, EventBridge, DLQ, revocation and deletion integration tests.
 - Add deployment outputs and a teardown runbook; keep test media synthetic.
@@ -66,7 +75,7 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 **Blocked on:** a user-approved AWS account/role, region, stack naming, budget ceiling and permission to deploy/delete a non-production stack. No production deployment is included.
 
-### PR #18 — Provider-neutral voice-profile lifecycle
+### PR #19 — Provider-neutral voice-profile lifecycle
 - Add profile/session ownership and consent-purpose checks.
 - Implement profile state machine, disable, deletion-pending and audit transitions.
 - Add provider adapter interface and fake provider contract tests.
@@ -75,32 +84,32 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 **Exit:** a provider-independent lifecycle is testable with a fake adapter.
 
-### PR #19 — First voice-provider adapter
+### PR #20 — First voice-provider adapter
 - Implement one selected provider's create/read/disable/delete flows, error normalization, idempotency, webhook verification and usage accounting.
 - Add policy/consent checks and provider deletion reconciliation.
 - Keep credentials in Secrets Manager and add contract tests using synthetic fixtures.
 
 **Blocked on:** user selection of the first provider and plan, confirmation of supported use cases, current vendor terms/identity verification requirements, processing region and budget. Do not make paid API calls before approval.
 
-### PR #20 — Provider-neutral video-job orchestration
+### PR #21 — Provider-neutral video-job orchestration
 - Add job state machine, idempotency keys, profile compatibility checks, cancellation and output registration.
 - Use Step Functions/SQS for long-running operations and a normalized webhook/reconciliation contract.
 - Add fake-provider and duplicate-event tests.
 
-### PR #21 — First video-provider adapter and explicit cost confirmation
+### PR #22 — First video-provider adapter and explicit cost confirmation
 - Implement the selected provider's submit/status/cancel/webhook flow.
 - Show a reliable estimate and require explicit confirmation before billable submission.
 - Add provider usage reconciliation and prevent blind resubmission after ambiguous timeouts.
 
 **Blocked on:** provider choice, API plan, target video formats/quality, pricing/usage model and budget policy.
 
-### PR #22 — Metering, quotas and cost controls
+### PR #23 — Metering, quotas and cost controls
 - Add per-user limits for storage, duration, profiles and generated minutes.
 - Record provider usage, retries and AWS workflow metrics.
 - Add budget alerts, anomaly alarms, concurrency limits and idempotent billing records.
 - Add tests for quota races and ambiguous provider acceptance.
 
-### PR #23 — Controlled-pilot and production-readiness gate
+### PR #24 — Controlled-pilot and production-readiness gate
 - Complete threat model, privacy/accessibility review, penetration testing and load/failure testing.
 - Verify retention/deletion including provider and backup behavior.
 - Add operational dashboards, alerts, runbooks, incident response, support process and rollback.
