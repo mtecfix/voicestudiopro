@@ -31,14 +31,14 @@ class UploadLifecycleTests(unittest.TestCase):
         return self.table.items[KEY]["state"]
 
     def test_supported_audio_container_signatures(self):
-        self.assertTrue(app.validate_media_signature("audio/webm", b"\\x1a\\x45\\xdf\\xa3" + b"\\x00" * 8))
-        self.assertTrue(app.validate_media_signature("audio/mp4", b"\\x00\\x00\\x00\\x18ftypisom"))
-        self.assertTrue(app.validate_media_signature("audio/mpeg", b"ID3\\x04\\x00\\x00"))
-        self.assertTrue(app.validate_media_signature("audio/mpeg", b"\\xff\\xfb\\x90\\x64"))
-        self.assertTrue(app.validate_media_signature("audio/wav", b"RIFF\\x24\\x00\\x00\\x00WAVEfmt "))
-        self.assertTrue(app.validate_media_signature("audio/x-wav", b"RF64\\xff\\xff\\xff\\xffWAVE"))
+        self.assertTrue(app.validate_media_signature("audio/webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 8))
+        self.assertTrue(app.validate_media_signature("audio/mp4", b"\x00\x00\x00\x18ftypisom"))
+        self.assertTrue(app.validate_media_signature("audio/mpeg", b"ID3\x04\x00\x00"))
+        self.assertTrue(app.validate_media_signature("audio/mpeg", b"\xff\xfb\x90\x64"))
+        self.assertTrue(app.validate_media_signature("audio/wav", b"RIFF\x24\x00\x00\x00WAVEfmt "))
+        self.assertTrue(app.validate_media_signature("audio/x-wav", b"RF64\xff\xff\xff\xffWAVE"))
         self.assertFalse(app.validate_media_signature("audio/webm", b"not a media file"))
-        self.assertFalse(app.validate_media_signature("audio/mp4", b"\\x00\\x00\\x00\\x18free"))
+        self.assertFalse(app.validate_media_signature("audio/mp4", b"\x00\x00\x00\x18free"))
 
     def test_completion_rejects_mismatched_container_signature(self):
         self.s3.media_header = b"not an audio container"
