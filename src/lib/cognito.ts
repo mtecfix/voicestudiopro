@@ -62,3 +62,13 @@ export async function confirmEmailRegistration(email: string, code: string) {
 export async function signOutUser() {
   await signOut();
 }
+
+export async function getAuthenticatedUserId() {
+  if (!cognitoConfigured) return null;
+  try {
+    const user = await getCurrentUser();
+    return user.userId || null;
+  } catch {
+    return null;
+  }
+}
