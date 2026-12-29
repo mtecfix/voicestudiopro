@@ -37,7 +37,7 @@ The latest checked Application CI and secret-scan runs on the current main commi
 
 ### Important known gaps
 
-- No browser E2E or frontend component-test suite yet.
+- Browser E2E and frontend unit-test suites are implemented in open PRs #8 and #9; they are not part of `main` until merged.
 - No live AWS deployment or verified end-to-end Cognito/S3 environment test.
 - PR #7 adds scheduled recovery for stale upload completions; PR #10 adds stale cancellation recovery. Both remain separate review branches until merged.
 - PR #11 (this branch, stacked on PR #10) adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion. Browser persistence of the original audio Blob and a user-facing resume workflow are still incomplete.
@@ -56,9 +56,8 @@ The latest checked Application CI and secret-scan runs on the current main commi
 3. **Add browser upload recovery tests.** Cover interrupted network requests, expired presigned URLs, refresh/retry, consent revocation and discard behavior.
 4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
 5. **Complete media integrity and inspection.** Add server-verified checksums, media decoding/format validation, quarantine and asynchronous dataset QA.
-6. **Build media inspection, quarantine and asynchronous dataset QA.**
-7. **Complete consent revocation, retention, deletion and audit evidence.**
-8. **Only then implement provider-neutral voice profiles and approved provider integrations**, followed by video jobs, metering and production operations.
+6. **Complete consent revocation, retention, deletion and audit evidence.**
+7. **Only then implement provider-neutral voice profiles and approved provider integrations**, followed by video jobs, metering and production operations.
 
 ### Rules for the agent
 
