@@ -31,9 +31,9 @@ Requirements: Node.js 20+.
 - Authenticated session-status API with pagination and response-field allowlisting.
 - Pending-upload cancellation with conditional DynamoDB transitions and S3 abort.
 - First-pass browser-local audio signal advisories.
-- Backend unit tests and GitHub Actions for frontend typecheck/build, backend tests and secret scanning.
+- Frontend audio-quality unit tests, a Playwright browser E2E foundation, backend unit tests, and GitHub Actions for frontend typecheck/build, both frontend test layers, backend tests and secret scanning (the browser suite is being added in the current open PR).
 
-The latest checked Application CI and secret-scan runs on the current main commit succeeded. The frontend CI runs a TypeScript/Vite build; it does **not** provide browser E2E or frontend component-test coverage. Backend tests cover request validation, consent checks, safe session status, upload cancellation, race cases and infrastructure-template safeguards.
+The latest checked CI on PR #8 succeeded, including the Vitest audio-quality suite and backend/secret checks. PR #7 (upload completion reconciliation), PR #8 (frontend unit tests), and the browser E2E work are open pull requests and are not yet merged into main. The Playwright suite uses synthetic browser media mocks; it does not test real microphone hardware, deployed Cognito, AWS, or provider services. Backend tests cover request validation, consent checks, safe session status, upload cancellation, race cases and infrastructure-template safeguards.
 
 ### Important known gaps
 
@@ -91,6 +91,13 @@ The latest checked Application CI and secret-scan runs on the current main commi
 ```bash
 npm install
 npm run dev
+
+# Run frontend unit tests
+npm test
+
+# Run browser E2E tests (installs Chromium once with the command below)
+npx playwright install chromium
+npm run test:e2e
 ```
 
 Open the Vite URL in a supported browser. Microphone capture requires HTTPS or localhost and explicit browser permission.
