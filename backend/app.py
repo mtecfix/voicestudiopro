@@ -159,7 +159,9 @@ def reconcile_handler(event, context):
         if not last_key:
             break
         scan_args["ExclusiveStartKey"] = last_key
-    return {"examined": examined, "recovered": recovered, "failed": failed}
+    summary = {"examined": examined, "recovered": recovered, "failed": failed}
+    print(json.dumps({"level": "INFO", "message": "upload_reconciliation_complete", **summary}))
+    return summary
 
 
 def handler(event, context):
@@ -377,7 +379,7 @@ def handler(event, context):
                 try:
                     table.update_item(
                         Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                        UpdateExpression="SET #state = :canceling, updatedAt = :updated",
+                        UpdateExpression="SET #state = :canceling, updatedAt = :updated REMOVE expiresIn",
                         ConditionExpression="#state = :pending",
                         ExpressionAttributeNames={"#state": "state"},
                         ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": now()},
@@ -444,7 +446,7 @@ def handler(event, context):
             try:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :completing, updatedAt = :updated",
+                    UpdateExpression="SET #state = :completing, updatedAt = :updated REMOVE expiresIn",
                     ConditionExpression="#state = :pending",
                     ExpressionAttributeNames={"#state": "state"},
                     ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": now()},
