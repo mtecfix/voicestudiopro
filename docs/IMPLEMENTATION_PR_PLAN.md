@@ -12,6 +12,8 @@ This plan sequences implementation from the current upload foundation through a 
 | #10 | Scheduled recovery for stale cancellation | #7 | Backend tests and CI |
 | #11 | Authenticated multipart resume API; S3 ListParts is authoritative at completion | #10 | Backend/frontend CI, secret scan, API review |
 | #12 | Opt-in browser Blob persistence, resume UI, expiry and discard behavior | #11 | Frontend build, unit tests, Playwright, secret scan |
+| #13 | Bounded server-side media signature checks during completion and reconciliation | #12 | Backend/frontend CI and secret scan |
+| #14 | Authenticated four-segment completeness report and retake guidance | #13 | Backend/frontend CI and secret scan |
 
 The current branches are stacked, not merged. The safe dependency order is #7 -> #10 -> #11 -> #12, and separately #8 -> #9. Do not merge a child before its base.
 
