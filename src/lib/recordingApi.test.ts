@@ -1,9 +1,40 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { uploadAudioParts } from "./recordingApi";
+import { getRecordingSessionQa, uploadAudioParts } from "./recordingApi";
 
 describe("resumable multipart client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("loads the authenticated session completeness report with GET", async () => {
+    const report = {
+      sessionId: "session-1",
+      reportVersion: 1,
+      scope: "SEGMENT_COMPLETENESS_ONLY",
+      status: "INCOMPLETE",
+      coveragePercent: 25,
+      completedSegmentCount: 1,
+      requiredSegmentCount: 4,
+      segments: [],
+      missingSegmentIds: ["segment-02", "segment-03", "segment-04"],
+      pendingSegmentIds: [],
+      retakeSegmentIds: [],
+      duplicateSegmentIds: [],
+      notEvaluated: ["duration"],
+      generatedAt: "2026-12-29T00:00:00Z",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(report), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await getRecordingSessionQa("https://api.example.test/v1", "access-token", "session-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/v1/recording-sessions/session-1/qa",
+      expect.objectContaining({ method: "GET", headers: expect.objectContaining({ authorization: "Bearer access-token" }) }),
+    );
+    expect(result.coveragePercent).toBe(25);
   });
 
   it("uploads only the missing parts and returns their ETags", async () => {
