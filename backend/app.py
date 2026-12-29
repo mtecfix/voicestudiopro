@@ -90,27 +90,35 @@ def reconcile_handler(event, context):
                     continue
             except (TypeError, ValueError):
                 continue
+
             examined += 1
-            key = {"pk": asset["pk"], "sk": asset["sk"]}
+            object_key = asset["objectKey"]
             try:
-                head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
-            except Exception as exc:
-                error_code = getattr(exc, "response", {}).get("Error", {}).get("Code")
-                if error_code not in {"404", "NoSuchKey", "NotFound"}:
-                    failed += 1
-                    continue
+                listing = s3.list_objects_v2(Bucket=bucket, Prefix=object_key, MaxKeys=1)
+            except Exception:
+                failed += 1
+                continue
+
+            object_exists = any(
+                item.get("Key") == object_key for item in listing.get("Contents", [])
+            )
+            if not object_exists:
                 try:
                     s3.abort_multipart_upload(
-                        Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"]
+                        Bucket=bucket, Key=object_key, UploadId=asset["uploadId"]
                     )
-                except Exception as abort_exc:
-                    abort_code = getattr(abort_exc, "response", {}).get("Error", {}).get("Code")
-                    if abort_code != "NoSuchUpload":
+                except Exception as exc:
+                    if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
                         failed += 1
                         continue
                 target_state = "FAILED_COMPLETION"
                 size = None
             else:
+                try:
+                    head = s3.head_object(Bucket=bucket, Key=object_key)
+                except Exception:
+                    failed += 1
+                    continue
                 session_id = asset["sessionId"]
                 session = table.get_item(
                     Key={"pk": asset["pk"], "sk": f"SESSION#{session_id}"},
@@ -123,9 +131,9 @@ def reconcile_handler(event, context):
                 ).get("Item"))
                 if revoked:
                     if head.get("VersionId"):
-                        s3.delete_object(Bucket=bucket, Key=asset["objectKey"], VersionId=head["VersionId"])
+                        s3.delete_object(Bucket=bucket, Key=object_key, VersionId=head["VersionId"])
                     else:
-                        s3.delete_object(Bucket=bucket, Key=asset["objectKey"])
+                        s3.delete_object(Bucket=bucket, Key=object_key)
                     target_state = "CONSENT_REVOKED"
                     size = None
                 else:
@@ -141,6 +149,7 @@ def reconcile_handler(event, context):
                     else:
                         target_state = "UPLOADED"
                         size = int(head.get("ContentLength", 0))
+
             values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
             update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
             if size is not None:
@@ -148,7 +157,7 @@ def reconcile_handler(event, context):
                 values[":size"] = size
             try:
                 table.update_item(
-                    Key=key,
+                    Key={"pk": asset["pk"], "sk": asset["sk"]},
                     UpdateExpression=update,
                     ConditionExpression="#state = :completing",
                     ExpressionAttributeNames={"#state": "state"},
@@ -158,10 +167,12 @@ def reconcile_handler(event, context):
             except Exception as exc:
                 if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
                     raise
+
         last_key = page.get("LastEvaluatedKey")
         if not last_key:
             break
         scan_args["ExclusiveStartKey"] = last_key
+
     summary = {"examined": examined, "recovered": recovered, "failed": failed}
     print(json.dumps({"level": "INFO", "message": "upload_reconciliation_complete", **summary}))
     return summary
