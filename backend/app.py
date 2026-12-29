@@ -65,6 +65,103 @@ def validate_uploaded_object(head, asset, session_id, asset_id):
     return None
 
 
+
+def reconcile_handler(event, context):
+    """Recover stale multipart completions without replaying client-supplied part lists."""
+    from datetime import timedelta
+
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+    scan_args = {
+        "FilterExpression": Attr("entityType").eq("ASSET") & Attr("state").eq("COMPLETING"),
+        "ProjectionExpression": "pk, sk, assetId, sessionId, objectKey, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
+        "ExpressionAttributeNames": {"#state": "state"},
+    }
+    examined = 0
+    recovered = 0
+    failed = 0
+    while True:
+        page = table.scan(**scan_args)
+        for asset in page.get("Items", []):
+            if asset.get("state") != "COMPLETING":
+                continue
+            try:
+                updated_at = datetime.fromisoformat(str(asset.get("updatedAt", "")).replace("Z", "+00:00"))
+                if updated_at.tzinfo is None or updated_at >= cutoff:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            examined += 1
+            key = {"pk": asset["pk"], "sk": asset["sk"]}
+            try:
+                head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
+            except Exception as exc:
+                error_code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+                if error_code not in {"404", "NoSuchKey", "NotFound"}:
+                    failed += 1
+                    continue
+                try:
+                    s3.abort_multipart_upload(
+                        Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"]
+                    )
+                except Exception as abort_exc:
+                    abort_code = getattr(abort_exc, "response", {}).get("Error", {}).get("Code")
+                    if abort_code != "NoSuchUpload":
+                        failed += 1
+                        continue
+                target_state = "FAILED_COMPLETION"
+                size = None
+            else:
+                session_id = asset["sessionId"]
+                session = table.get_item(
+                    Key={"pk": asset["pk"], "sk": f"SESSION#{session_id}"},
+                    ConsistentRead=True,
+                ).get("Item")
+                consent_id = session.get("consentId") if session else None
+                revoked = bool(consent_id and table.get_item(
+                    Key={"pk": asset["pk"], "sk": f"REVOCATION#{consent_id}"},
+                    ConsistentRead=True,
+                ).get("Item"))
+                if revoked:
+                    s3.delete_object(Bucket=bucket, Key=asset["objectKey"])
+                    target_state = "CONSENT_REVOKED"
+                    size = None
+                else:
+                    validation_error = validate_uploaded_object(
+                        head, asset, session_id, asset["assetId"]
+                    )
+                    if validation_error:
+                        target_state = (
+                            "REJECTED_SIZE" if validation_error == "MEDIA_SIZE_MISMATCH"
+                            else "REJECTED_METADATA"
+                        )
+                        size = None
+                    else:
+                        target_state = "UPLOADED"
+                        size = int(head.get("ContentLength", 0))
+            values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
+            update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
+            if size is not None:
+                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size REMOVE expiresIn"
+                values[":size"] = size
+            try:
+                table.update_item(
+                    Key=key,
+                    UpdateExpression=update,
+                    ConditionExpression="#state = :completing",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues=values,
+                )
+                recovered += 1
+            except Exception as exc:
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+        last_key = page.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        scan_args["ExclusiveStartKey"] = last_key
+    return {"examined": examined, "recovered": recovered, "failed": failed}
+
+
 def handler(event, context):
     try:
         uid = user_id(event)
