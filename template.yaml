@@ -157,9 +157,13 @@ Resources:
       Handler: backend.app.reconcile_handler
       Timeout: 60
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref MetadataTable
         - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt MetadataTable.Arn
             - Effect: Allow
               Action:
                 - s3:ListBucket
