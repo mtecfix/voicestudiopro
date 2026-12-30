@@ -50,6 +50,7 @@ class PerUserStorageIsolationTests(unittest.TestCase):
     def test_background_key_owner_comes_from_partition_key(self):
         asset = {
             "pk": "USER#user-A",
+            "sk": "ASSET#22222222-2222-4222-8222-222222222222",
             "sessionId": "11111111-1111-4111-8111-111111111111",
             "assetId": "22222222-2222-4222-8222-222222222222",
             "objectKey": "raw/user-A/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222",
