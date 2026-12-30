@@ -26,6 +26,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#31](https://github.com/mtecfix/voicestudiopro/pull/31) | Package and wire SQS media inspection worker runtime (Linear MET-97) | #30 | Full Application CI and Secret scan passed: cfn-lint, pinned archive SHA-256, in-container FFmpeg WAV smoke test, 122 backend tests and frontend E2E |
 | [#32](https://github.com/mtecfix/voicestudiopro/pull/32) | Reconcile exact-version media cleanup after consent revocation (Linear MET-98) | #31 | Full Application CI and Secret scan passed: cfn-lint, 130 backend tests, Docker smoke test and frontend E2E |
 | [#33](https://github.com/mtecfix/voicestudiopro/pull/33) | Add speech-presence, silence and clipping acoustic QA (Linear MET-99) | #32 | Full Application CI and Secret scan passed: cfn-lint, container VAD smoke test, 141 backend tests and frontend E2E |
+| [#34](https://github.com/mtecfix/voicestudiopro/pull/34) | Gate media inspection on exact-version GuardDuty malware scan results (Linear MET-100) | #33 | CI queued; fail-closed object-version tag gate, quarantine/manual-review states and worker defense-in-depth |
 
 ### Independent documentation PRs
 
@@ -33,7 +34,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 - [#19](https://github.com/mtecfix/voicestudiopro/pull/19) aligns the product overview with the accepted product scope.
 - [#26](https://github.com/mtecfix/voicestudiopro/pull/26) reconciles this implementation plan and the decoder runtime decision with current repository state.
 
-PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30 → #31 → #32 → #33. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
+PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → #34. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
 
 ## Tenant-isolation invariants and remaining checks
 
@@ -85,7 +86,9 @@ PR #27 defines a strict, versioned SQS message contract and validates bucket, ow
 ### 4. Malware scanning, quarantine and acoustic QA
 
 - PR #33 adds bounded WebRTC VAD speech-presence, silence and clipping metrics; `MEDIA_QA_PASSED` now requires both technical decode and acoustic thresholds. Initial thresholds are provisional and require a representative, consented evaluation corpus before production.
-- Malware scanning and quarantine remain unimplemented and are still a separate pre-decoder gate; acoustic QA is not a substitute.
+- PR #34 adds a fail-closed exact-VersionId S3 tag gate using `GuardDutyMalwareScanStatus`: only `NO_THREATS_FOUND` can be dispatched/downloaded; `THREATS_FOUND` becomes QUARANTINED and unsupported/failed/unknown results go to MALWARE_SCAN_REVIEW. GuardDuty is not enabled by CI or this PR.
+- Enabling GuardDuty Malware Protection for S3 is a paid deployment decision. Object tagging must be enabled before pilot uploads; existing untagged objects require approved on-demand scanning or manual review. Obtain explicit approval and a spending ceiling before enabling it.
+- Acoustic QA is not a malware scan and cannot replace this pre-decoder gate.
 - Add malware scanning in the isolated worker before any media is made eligible for downstream processing.
 - Quarantine suspicious, malformed, unsupported or decoder-failing objects; do not expose them as approved assets.
 - Extract duration, codec, sample rate, channels, peak/clipping, silence and speech-presence metrics.
