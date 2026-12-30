@@ -315,6 +315,8 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(len(self.queue.messages), 1)
 
     def test_inspection_dispatch_waits_for_exact_version_clean_scan_tag(self):
+        self.table.items[KEY]["state"] = "UPLOADED"
+        self.table.items[KEY]["inspectionDispatchState"] = "PENDING"
         self.table.items[KEY]["objectVersionId"] = "version-1"
         self.s3.malware_scan_status = None
 
@@ -326,6 +328,8 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.s3.tagging_calls, [(self.table.items[KEY]["objectKey"], "version-1")])
 
     def test_inspection_dispatch_quarantines_threat_tag(self):
+        self.table.items[KEY]["state"] = "UPLOADED"
+        self.table.items[KEY]["inspectionDispatchState"] = "PENDING"
         self.table.items[KEY]["objectVersionId"] = "version-1"
         self.s3.malware_scan_status = "THREATS_FOUND"
 
@@ -338,6 +342,8 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.queue.messages, [])
 
     def test_inspection_dispatch_sends_unsupported_scan_result_to_manual_review(self):
+        self.table.items[KEY]["state"] = "UPLOADED"
+        self.table.items[KEY]["inspectionDispatchState"] = "PENDING"
         self.table.items[KEY]["objectVersionId"] = "version-1"
         self.s3.malware_scan_status = "FAILED"
 
