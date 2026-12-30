@@ -22,7 +22,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#27](https://github.com/mtecfix/voicestudiopro/pull/27) | Define strict versioned SQS media-inspection job contract (Linear MET-93) | #25 | Full Application CI and secret scan passed, including 94 backend tests and Playwright E2E |
 | [#28](https://github.com/mtecfix/voicestudiopro/pull/28) | Add bounded shell-free FFprobe/FFmpeg inspection component (Linear MET-94) | #27 | Full Application CI and Secret scan passed, including real synthetic-WAV integration test |
 | [#29](https://github.com/mtecfix/voicestudiopro/pull/29) | Add consent-aware versioned SQS media-inspection worker core (Linear MET-95) | #28 | Full Application CI and Secret scan passed after fixture corrections |
-| [#30](https://github.com/mtecfix/voicestudiopro/pull/30) | Persist S3 object version and enqueue media inspection (Linear MET-96) | #29 | cfn-lint and backend suite (122 tests) passed; frontend Playwright E2E running |
+| [#30](https://github.com/mtecfix/voicestudiopro/pull/30) | Persist S3 object version and enqueue media inspection (Linear MET-96) | #29 | Full Application CI passed: cfn-lint, backend (122 tests), frontend build/unit and Playwright E2E; Secret scan passed on initial PR commit |
 
 ### Independent documentation PRs
 
