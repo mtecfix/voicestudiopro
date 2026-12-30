@@ -19,7 +19,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#23](https://github.com/mtecfix/voicestudiopro/pull/23) | Narrow API Lambda DynamoDB and S3 IAM actions | #22 | Included in the latest #24 branch CI; backend passed, frontend still running at last check |
 | [#24](https://github.com/mtecfix/voicestudiopro/pull/24) | Two-user test: foreign caller cannot create upload intent | #23 | Secret scan and backend passed; frontend/Playwright was still running at last check |
 | [#25](https://github.com/mtecfix/voicestudiopro/pull/25) | Add `cfn-lint template.yaml` to backend CI | #24 | cfn-lint, backend tests and frontend build/unit/E2E passed |
-| [#27](https://github.com/mtecfix/voicestudiopro/pull/27) | Define strict versioned SQS media-inspection job contract (Linear MET-93) | #25 | Backend tests and cfn-lint running; frontend/secret scan pending |
+| [#27](https://github.com/mtecfix/voicestudiopro/pull/27) | Define strict versioned SQS media-inspection job contract (Linear MET-93) | #25 | Backend suite (94 tests), cfn-lint and secret scan passed; frontend E2E running |
 
 ### Independent documentation PRs
 
