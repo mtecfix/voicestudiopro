@@ -54,6 +54,8 @@ class FakeTable:
             item["inspectionDispatchState"] = ExpressionAttributeValues[":queued"]
         if ":blocked" in ExpressionAttributeValues:
             item["inspectionDispatchState"] = ExpressionAttributeValues[":blocked"]
+        if ":cleanup_state" in ExpressionAttributeValues:
+            item["consentCleanupState"] = ExpressionAttributeValues[":cleanup_state"]
         if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
             item.pop("expiresIn", None)
 
@@ -120,10 +122,13 @@ class FakeS3:
         return {"Contents": [{"Key": kwargs["Prefix"]}]}
 
     def delete_object(self, **kwargs):
+        self._maybe_fail("delete")
         self.deleted.append((kwargs["Key"], kwargs.get("VersionId")))
 
     def head_object(self, **_):
         self._maybe_fail("head")
+        if not self.object_exists:
+            raise ClientError("404")
         return {"ContentLength": 4096, "ContentType": "audio/webm",
                 "Metadata": {"session-id": SESSION, "asset-id": ASSET}, "VersionId": "version-1"}
 
