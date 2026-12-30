@@ -149,13 +149,46 @@ def dispatch_pending_inspection(owner_id, session_id, asset):
     """Retry a durable pending dispatch; duplicate sends are safe at the worker."""
     version_id = asset.get("objectVersionId")
     if asset.get("inspectionDispatchState") == "QUEUED":
-        return False
+        return "QUEUED"
     if asset.get("inspectionDispatchState") != "PENDING":
         raise RuntimeError("Asset does not have a pending inspection dispatch.")
+
+    session = table.get_item(
+        Key={"pk": f"USER#{owner_id}", "sk": f"SESSION#{session_id}"},
+        ConsistentRead=True,
+    ).get("Item")
+    consent_id = session.get("consentId") if session else None
+    consent = table.get_item(
+        Key={"pk": f"USER#{owner_id}", "sk": f"CONSENT#{consent_id}"},
+        ConsistentRead=True,
+    ).get("Item") if consent_id else None
+    revoked = table.get_item(
+        Key={"pk": f"USER#{owner_id}", "sk": f"REVOCATION#{consent_id}"},
+        ConsistentRead=True,
+    ).get("Item") if consent_id else None
+    if (
+        not consent
+        or consent.get("state") != "ACTIVE"
+        or consent.get("authorizationConfirmed") is not True
+        or "recording_capture" not in consent.get("purposes", [])
+        or revoked
+    ):
+        table.update_item(
+            Key={"pk": f"USER#{owner_id}", "sk": f"ASSET#{asset['assetId']}"},
+            UpdateExpression="SET #state = :revoked, inspectionDispatchState = :blocked, updatedAt = :updated",
+            ConditionExpression="#state = :uploaded AND inspectionDispatchState = :pending",
+            ExpressionAttributeNames={"#state": "state"},
+            ExpressionAttributeValues={
+                ":uploaded": "UPLOADED", ":pending": "PENDING",
+                ":revoked": "CONSENT_REVOKED", ":blocked": "BLOCKED", ":updated": now(),
+            },
+        )
+        return "BLOCKED"
+
     object_key = owned_asset_object_key(owner_id, asset)
     enqueue_media_inspection(owner_id, session_id, asset["assetId"], object_key, version_id)
     mark_media_inspection_queued(owner_id, asset["assetId"], version_id)
-    return True
+    return "QUEUED"
 
 
 def validate_uploaded_object(head, asset, session_id, asset_id):
@@ -798,9 +831,11 @@ def handler(event, context):
                 if asset.get("inspectionDispatchState") == "QUEUED":
                     return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "versionId": asset["objectVersionId"]})
                 try:
-                    dispatch_pending_inspection(uid, session_id, asset)
+                    dispatch_state = dispatch_pending_inspection(uid, session_id, asset)
                 except Exception:
                     return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
+                if dispatch_state == "BLOCKED":
+                    return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "Recording consent is no longer active."}})
                 return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "versionId": asset["objectVersionId"]})
             if asset.get("state") != "UPLOAD_PENDING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
@@ -910,7 +945,9 @@ def handler(event, context):
             try:
                 asset["objectVersionId"] = version_id
                 asset["inspectionDispatchState"] = "PENDING"
-                dispatch_pending_inspection(uid, session_id, asset)
+                dispatch_state = dispatch_pending_inspection(uid, session_id, asset)
+                if dispatch_state == "BLOCKED":
+                    return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "Recording consent is no longer active."}})
             except Exception:
                 return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
             return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "sizeBytes": actual_size, "versionId": version_id})
