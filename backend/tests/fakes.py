@@ -36,7 +36,8 @@ class FakeTable:
             if error:
                 raise error
         item = self.items.get((Key["pk"], Key["sk"]))
-        expected = ExpressionAttributeValues[ConditionExpression.split("= ")[1]]
+        expected_name = ConditionExpression.split("= ", 1)[1].split()[0]
+        expected = ExpressionAttributeValues[expected_name]
         if not item or item["state"] != expected:
             raise ClientError("ConditionalCheckFailedException")
         item["state"] = ExpressionAttributeValues.get(":target", ExpressionAttributeValues.get(":state",
