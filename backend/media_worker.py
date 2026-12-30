@@ -219,7 +219,7 @@ def _mark_malware_disposition(table, job, target_state: str, malware_status: str
     try:
         table.update_item(
             Key={"pk": f"USER#{job.owner_id}", "sk": f"ASSET#{job.asset_id}"},
-            UpdateExpression="SET #state = :target, inspectionDispatchState = :blocked, malwareScanStatus = :status, updatedAt = :updated",
+            UpdateExpression="SET #state = :target, inspectionDispatchState = :blocked, malwareScanStatus = :malware_status, updatedAt = :updated",
             ConditionExpression="#state = :uploaded AND inspectionDispatchState = :queued",
             ExpressionAttributeNames={"#state": "state"},
             ExpressionAttributeValues={
@@ -227,7 +227,7 @@ def _mark_malware_disposition(table, job, target_state: str, malware_status: str
                 ":queued": "QUEUED",
                 ":target": target_state,
                 ":blocked": "BLOCKED",
-                ":status": malware_status,
+                ":malware_status": malware_status,
                 ":updated": datetime.now(timezone.utc).isoformat(),
             },
         )
