@@ -47,6 +47,17 @@ class FakeS3:
         self.version = version
         self.declared_size = len(data) if declared_size is None else declared_size
         self.calls = []
+        self.malware_scan_status = "NO_THREATS_FOUND"
+        self.tagging_calls = []
+
+    def get_object_tagging(self, **kwargs):
+        self.tagging_calls.append((kwargs["Key"], kwargs.get("VersionId")))
+        if self.malware_scan_status is None:
+            return {"TagSet": []}
+        return {"TagSet": [{
+            "Key": "GuardDutyMalwareScanStatus",
+            "Value": self.malware_scan_status,
+        }]}
 
     def get_object(self, **kwargs):
         self.calls.append(kwargs)
