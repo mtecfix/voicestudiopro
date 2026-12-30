@@ -13,6 +13,12 @@ Parameters:
     AllowedValues: ['true', 'false']
     Description: Leave false so only accounts created by the administrator can sign in.
 
+  MaxMediaDurationSeconds:
+    Type: Number
+    MinValue: 1
+    MaxValue: 3600
+    Description: Required operator-selected maximum duration for one uploaded audio asset. No default is set until the pilot recording limit is approved.
+
 Globals:
   Function:
     Runtime: python3.12
@@ -292,6 +298,46 @@ Resources:
             ApiId: !Ref RecordingApi
             Path: /recording-sessions/{sessionId}/assets/{assetId}/cancel
             Method: POST
+
+  MediaInspectionFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      Dockerfile: backend/Dockerfile
+      DockerContext: .
+      DockerTag: media-inspection-worker-v1
+    Properties:
+      PackageType: Image
+      Architectures:
+        - x86_64
+      Timeout: 300
+      MemorySize: 2048
+      EphemeralStorage:
+        Size: 1024
+      ReservedConcurrentExecutions: 2
+      Environment:
+        Variables:
+          MAX_MEDIA_DURATION_SECONDS: !Ref MaxMediaDurationSeconds
+          MAX_MEDIA_BYTES: '209715200'
+          MEDIA_DECODE_TIMEOUT_SECONDS: '120'
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:TransactWriteItems
+              Resource: !GetAtt MetadataTable.Arn
+            - Effect: Allow
+              Action:
+                - s3:GetObjectVersion
+              Resource: !Sub '${MediaBucket.Arn}/raw/*'
+      Events:
+        InspectUploadedMedia:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt MediaInspectionQueue.Arn
+            BatchSize: 1
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
 
 Outputs:
   ApiBaseUrl:
