@@ -172,8 +172,15 @@ Resources:
       CodeUri: .
       Handler: backend.app.reconcile_handler
       Timeout: 60
+      Environment:
+        Variables:
+          INSPECTION_QUEUE_URL: !Ref MediaInspectionQueue
       Policies:
         - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt MediaInspectionQueue.Arn
             - Effect: Allow
               Action:
                 - dynamodb:Scan
