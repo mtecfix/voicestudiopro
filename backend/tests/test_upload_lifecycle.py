@@ -28,6 +28,14 @@ class FakeQueue:
 class UploadLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.table, self.s3 = FakeTable(*records()), FakeS3()
+        self.table.items[("USER#user-1", "CONSENT#44444444-4444-4444-4444-444444444444")] = {
+            "pk": "USER#user-1",
+            "sk": "CONSENT#44444444-4444-4444-4444-444444444444",
+            "consentId": "44444444-4444-4444-4444-444444444444",
+            "state": "ACTIVE",
+            "authorizationConfirmed": True,
+            "purposes": ["recording_capture"],
+        }
         self.queue = FakeQueue()
         for name, fake in (("table", self.table), ("s3", self.s3), ("sqs", self.queue)):
             patcher = mock.patch.object(app, name, fake)
