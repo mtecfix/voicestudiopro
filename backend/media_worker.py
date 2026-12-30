@@ -214,7 +214,7 @@ def process_inspection_job(
     if job.bucket != bucket_name:
         raise InspectionAuthorizationError("Job bucket does not match worker configuration.")
     asset, session, consent = _authorize_job(table, job)
-    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED"}:
+    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED"}:
         return {"assetId": job.asset_id, "state": asset["state"], "idempotent": True, "errorCode": asset.get("mediaQaErrorCode")}
     path = _read_versioned_object(s3, job, limits.max_file_bytes, temp_dir=temp_dir)
     try:
