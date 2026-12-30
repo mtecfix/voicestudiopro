@@ -267,6 +267,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "UPLOADED")
         self.assertEqual(self.table.items[KEY]["actualSizeBytes"], 4096)
+        self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
 
     def test_stale_completion_without_object_is_aborted_and_failed(self):
         self.table.items[KEY]["state"] = "COMPLETING"
