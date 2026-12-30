@@ -322,6 +322,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "CONSENT_REVOKED")
         self.assertEqual(self.table.items[KEY]["consentCleanupState"], "COMPLETE")
+        self.assertEqual(self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")]["cleanupState"], "COMPLETE")
         self.assertEqual(self.s3.deleted, [(self.table.items[KEY]["objectKey"], "version-1")])
 
     def test_revocation_cleanup_aborts_multipart_upload_without_object(self):
@@ -352,6 +353,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "CONSENT_REVOKED")
         self.assertEqual(self.table.items[KEY]["consentCleanupState"], "MANUAL_REVIEW")
+        self.assertEqual(self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")]["cleanupState"], "MANUAL_REVIEW")
         self.assertEqual(self.s3.deleted, [])
 
     def test_revocation_cleanup_retries_s3_delete_failure(self):
@@ -365,12 +367,14 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(first["failed"], 1)
         self.assertEqual(self.state(), "MEDIA_QA_PASSED")
         self.assertNotIn("consentCleanupState", self.table.items[KEY])
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "PROCESSING")
 
         self.s3.errors.pop("delete")
         second = app.reconcile_handler({}, None)
         self.assertEqual(second["recovered"], 1)
         self.assertEqual(self.state(), "CONSENT_REVOKED")
         self.assertEqual(self.table.items[KEY]["consentCleanupState"], "COMPLETE")
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "COMPLETE")
         self.assertEqual(len(self.s3.deleted), 1)
 
     def test_stale_completion_without_object_is_aborted_and_failed(self):
