@@ -291,6 +291,32 @@ class ConsentEndpointTests(unittest.TestCase):
         self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
         create_upload.assert_not_called()
 
+    def test_session_qa_keeps_uploaded_media_pending_until_technical_and_acoustic_qa_pass(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        asset = {
+            "assetId": "asset-uploaded",
+            "sessionId": session_id,
+            "segmentId": "segment-01",
+            "state": "UPLOADED",
+            "createdAt": "2026-12-30T12:00:00+00:00",
+        }
+        with patch.object(app.table, "get_item", return_value={"Item": {"state": "CREATED"}}), \
+             patch.object(app.table, "query", return_value={"Items": [asset]}):
+            result = app.handler(self.event(
+                "GET /recording-sessions/{sessionId}/qa",
+                {},
+                {"sessionId": session_id},
+                method="GET",
+            ), None)
+        payload = json.loads(result["body"])
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(payload["completedSegmentCount"], 0)
+        self.assertEqual(payload["coveragePercent"], 0)
+        self.assertEqual(payload["pendingSegmentIds"], ["segment-01"])
+        self.assertEqual(payload["segments"][0]["state"], "PENDING")
+
     def test_session_qa_counts_media_qa_passed_as_completed_segment(self):
         from unittest.mock import patch
         import uuid
