@@ -28,7 +28,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#33](https://github.com/mtecfix/voicestudiopro/pull/33) | Add speech-presence, silence and clipping acoustic QA (Linear MET-99) | #32 | Full Application CI and Secret scan passed: cfn-lint, container VAD smoke test, 141 backend tests and frontend E2E |
 | [#34](https://github.com/mtecfix/voicestudiopro/pull/34) | Gate media inspection on exact-version GuardDuty malware scan results (Linear MET-100) | #33 | CI queued; fail-closed object-version tag gate, quarantine/manual-review states and worker defense-in-depth |
 | [#35](https://github.com/mtecfix/voicestudiopro/pull/35) | Make consent revocation idempotent under concurrent requests (Linear MET-101) | #34 | Secret scan passed; Application CI running |
-| [#36](https://github.com/mtecfix/voicestudiopro/pull/36) | Add consent/session-QA tenant isolation regression tests (Linear MET-102) | #35 | Application CI and Secret scan queued |
+| [#36](https://github.com/mtecfix/voicestudiopro/pull/36) | Test consent/session-QA tenant isolation and preserve segment completeness across async QA states (Linear MET-102/MET-103) | #35 | Application CI and Secret scan queued on latest head |
 
 ### Independent documentation PRs
 
