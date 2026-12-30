@@ -5,6 +5,7 @@ authorize a job or inspect media bytes; the eventual worker must re-read the
 DynamoDB asset/session/consent records and verify the S3 object version.
 """
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +27,8 @@ class InspectionJob:
     object_key: str
     version_id: str
 
+
+_EVENT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 _REQUIRED_FIELDS = {
     "schemaVersion",
@@ -65,6 +68,8 @@ def parse_inspection_job(payload: Any, expected_bucket: str) -> InspectionJob:
         if not isinstance(value, str) or not value or len(value) > maximum:
             raise InvalidInspectionJob(f"Invalid inspection job field: {field}.")
 
+    if not _EVENT_ID_RE.fullmatch(payload["eventId"]):
+        raise InvalidInspectionJob("Inspection job event ID contains unsupported characters.")
     if payload["bucket"] != expected_bucket:
         raise InvalidInspectionJob("Inspection job references an unexpected bucket.")
 
