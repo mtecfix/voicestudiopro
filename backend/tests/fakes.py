@@ -36,12 +36,16 @@ class FakeTable:
             if error:
                 raise error
         item = self.items.get((Key["pk"], Key["sk"]))
+        condition_field = ConditionExpression.split("=", 1)[0].strip()
+        condition_field = _.get("ExpressionAttributeNames", {}).get(condition_field, condition_field)
         expected_name = ConditionExpression.split("= ", 1)[1].split()[0]
         expected = ExpressionAttributeValues[expected_name]
-        if not item or item["state"] != expected:
+        if not item or item.get(condition_field) != expected:
             raise ClientError("ConditionalCheckFailedException")
-        item["state"] = ExpressionAttributeValues.get(":target", ExpressionAttributeValues.get(":state",
-                            ExpressionAttributeValues.get(":revoked", ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":canceling", ExpressionAttributeValues.get(":completing", item["state"]))))))
+        for state_key in (":target", ":state", ":revoked", ":canceled", ":canceling", ":completing"):
+            if state_key in ExpressionAttributeValues:
+                item["state"] = ExpressionAttributeValues[state_key]
+                break
         if ":updated" in ExpressionAttributeValues:
             item["updatedAt"] = ExpressionAttributeValues[":updated"]
         if ":size" in ExpressionAttributeValues:
@@ -56,6 +60,8 @@ class FakeTable:
             item["inspectionDispatchState"] = ExpressionAttributeValues[":blocked"]
         if ":cleanup_state" in ExpressionAttributeValues:
             item["consentCleanupState"] = ExpressionAttributeValues[":cleanup_state"]
+        if ":cleanup_status" in ExpressionAttributeValues:
+            item["cleanupState"] = ExpressionAttributeValues[":cleanup_status"]
         if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
             item.pop("expiresIn", None)
 
