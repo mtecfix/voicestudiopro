@@ -74,6 +74,7 @@ class TransactionClient:
         if (rev_key["pk"]["S"], rev_key["sk"]["S"]) in self.table.items:
             raise RuntimeError("revocation condition failed")
         update_data = update["Update"]
+        values = update_data["ExpressionAttributeValues"]
         key = update_data["Key"]
         asset = self.table.items.get((key["pk"]["S"], key["sk"]["S"]))
         if (
@@ -84,7 +85,6 @@ class TransactionClient:
             or asset.get("sessionId") != values[":session_id"]["S"]
         ):
             raise RuntimeError("asset condition failed")
-        values = update_data["ExpressionAttributeValues"]
         asset["state"] = values[":target"]["S"]
         asset["mediaQa"] = values[":qa"]["S"]
         asset["updatedAt"] = values[":updated"]["S"]
@@ -94,6 +94,7 @@ class TransactionClient:
 
 def make_table(state="UPLOADED", purposes=None):
     items = records(state=state)
+    items[0]["sessionId"] = SESSION
     items[1]["objectVersionId"] = VERSION
     items.append({
         "pk": f"USER#{OWNER}",
