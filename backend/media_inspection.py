@@ -9,7 +9,10 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app import build_asset_object_key
+try:
+    from .app import build_asset_object_key
+except ImportError:  # direct module import in the existing unittest harness
+    from app import build_asset_object_key
 
 
 class InvalidInspectionJob(ValueError):
