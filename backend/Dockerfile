@@ -12,7 +12,7 @@ RUN dnf install -y tar xz \
 
 RUN set -eux; \
     curl --fail --location --retry 3 \
-      "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/${FFMPEG_ARCHIVE}" \
+      "https://github.com/FFmpeg/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/${FFMPEG_ARCHIVE}" \
       --output /tmp/ffmpeg.tar.xz; \
     echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum --check -; \
     mkdir -p /tmp/ffmpeg /usr/share/licenses/ffmpeg; \
