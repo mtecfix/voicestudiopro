@@ -38,11 +38,15 @@ Requirements: Node.js 20+.
 PRs #7–#14 are merged into `main`. They deliver stale-upload recovery, frontend unit tests, browser E2E coverage, resumable multipart uploads, browser upload recovery, server-side container-signature checks and dataset segment-completeness reporting. The Playwright suite uses synthetic browser media mocks; it does not test real microphone hardware, deployed Cognito, AWS or provider services. Backend tests cover request validation, consent checks, safe session status, upload cancellation, upload lifecycle/race cases and infrastructure-template safeguards.
 
 Current open draft PRs:
-- [PR #15 — Define per-user storage isolation](https://github.com/mtecfix/voicestudiopro/pull/15): Application CI and secret scan passed; security review and remaining integration tests are still required.
-- [PR #16 — Enforce owner-scoped media storage keys](https://github.com/mtecfix/voicestudiopro/pull/16): first backend CI run failed on two stale test fixtures; secret scan and frontend checks passed.
-- [PR #17 — Fix storage-isolation test fixtures](https://github.com/mtecfix/voicestudiopro/pull/17): fixes those two fixture expectations. Backend CI, frontend typecheck/build, frontend unit tests, Playwright E2E and secret scan have all passed.
+- [PR #15 — Define per-user storage isolation](https://github.com/mtecfix/voicestudiopro/pull/15): Application CI and secret scan passed; security review and non-production integration tests remain required.
+- [PR #16 — Enforce owner-scoped media storage keys](https://github.com/mtecfix/voicestudiopro/pull/16): first backend CI run failed on two stale fixtures; [PR #17](https://github.com/mtecfix/voicestudiopro/pull/17) fixed them and its full CI passed.
+- [PR #18 — Refresh this development handoff](https://github.com/mtecfix/voicestudiopro/pull/18) and [PR #19 — Align product overview to accepted scope](https://github.com/mtecfix/voicestudiopro/pull/19): independent documentation-only drafts against main.
+- [PR #20 — Add two-user upload-route isolation tests](https://github.com/mtecfix/voicestudiopro/pull/20): Application CI and secret scan passed.
+- [PR #21 — Reject corrupted persisted keys on resume/complete](https://github.com/mtecfix/voicestudiopro/pull/21): Application CI and secret scan passed.
+- [PR #22 — Validate reconciliation asset sort keys](https://github.com/mtecfix/voicestudiopro/pull/22): initial CI exposed an incomplete test fixture; the fixture was corrected. The latest backend job passed and frontend CI is still running.
+- [PR #23 — Narrow API Lambda IAM permissions](https://github.com/mtecfix/voicestudiopro/pull/23): replaces broad DynamoDB CRUD and unnecessary API-role S3 delete permissions with explicit actions. Its branch was rebased onto the corrected PR #22 head; CI for the latest commit is pending.
 
-PRs #15, #16 and #17 are stacked in that order and must be reviewed/merged in dependency order. None is merged yet.
+The storage-isolation/security chain is #15 → #16 → #17 → #20 → #21 → #22 → #23. PRs #18 and #19 are independent documentation drafts. All remain unmerged and require review; passing CI does not replace security review or AWS integration validation.
 
 ### Important known gaps
 
@@ -61,11 +65,11 @@ PRs #15, #16 and #17 are stacked in that order and must be reviewed/merged in de
 
 ### Immediate next steps
 
-1. **Resolve the current storage-isolation PR chain.** Review #15, confirm #17's full CI passes, then review #16 and merge in dependency order only after security review.
-2. **Expand two-user isolation coverage.** Add route-level tests for session, asset and presigned-URL access; prove cross-owner reads/writes fail closed.
-3. **Review IAM and infrastructure.** Separate API and background-worker roles, review S3/DynamoDB permissions, run SAM validation and security checks.
+1. **Finish the storage-isolation/security PR chain.** Confirm corrected #22 CI and latest #23 CI; complete review and merge only in dependency order after security review.
+2. **Close remaining authorization gaps.** Audit session status, asset creation, resume, completion, cancellation, reconciliation and consent routes; retain two-user negative tests and fail-closed persisted-key checks.
+3. **Validate IAM and infrastructure.** Confirm the API role is limited to GetItem/PutItem/UpdateItem/Query and required S3 multipart/read actions; keep Scan and version-aware deletion on the separate reconciliation worker role. Run SAM validation and policy checks.
 4. **Validate AWS safely.** Use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
-5. **Complete decoder-backed media inspection.** Add bounded decoding, duration/codec/sample-rate/channel extraction, malware controls, quarantine and asynchronous acoustic QA.
+5. **Complete decoder-backed media inspection.** Add bounded decoding, duration/codec/sample-rate/channel extraction, malware controls, quarantine and asynchronous acoustic QA. Existing signature checks are not full inspection.
 6. **Complete consent revocation, retention, deletion verification and audit evidence.**
 7. **Then implement provider-neutral voice profiles and approved provider integrations**, followed by agent runtime, talking-head video, metering and production operations.
 
