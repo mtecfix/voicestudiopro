@@ -297,19 +297,22 @@ def reconcile_handler(event, context):
     scan_args = {
         # The table is already scanned for stale uploads. Include all asset
         # records so consent revocation can clean up old and terminal uploads.
-        "FilterExpression": Attr("entityType").eq("ASSET"),
-        "ProjectionExpression": "pk, sk, entityType, assetId, sessionId, objectKey, objectVersionId, inspectionDispatchState, consentCleanupState, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
+        "FilterExpression": Attr("entityType").is_in(["ASSET", "CONSENT_REVOCATION"]),
+        "ProjectionExpression": "pk, sk, entityType, assetId, sessionId, consentId, objectKey, objectVersionId, inspectionDispatchState, consentCleanupState, cleanupState, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
         "ExpressionAttributeNames": {"#state": "state"},
     }
     examined = 0
     recovered = 0
     failed = 0
+    revocation_records = []
+    revocation_progress = {}
     while True:
         page = table.scan(**scan_args)
         for asset in page.get("Items", []):
-            if asset.get("entityType") != "ASSET":
+            if asset.get("entityType") == "CONSENT_REVOCATION":
+                revocation_records.append(asset)
                 continue
-            if asset.get("consentCleanupState") in {"COMPLETE", "MANUAL_REVIEW"}:
+            if asset.get("entityType") != "ASSET":
                 continue
             try:
                 pk = asset.get("pk", "")
@@ -327,8 +330,22 @@ def reconcile_handler(event, context):
                     ConsistentRead=True,
                 ).get("Item"))
                 if revoked:
-                    cleanup_revoked_asset(asset, session)
-                    recovered += 1
+                    progress_key = (asset["pk"], consent_id)
+                    progress = revocation_progress.setdefault(progress_key, {"pending": 0, "manual": 0})
+                    existing_cleanup = asset.get("consentCleanupState")
+                    if existing_cleanup in {"COMPLETE", "MANUAL_REVIEW"}:
+                        cleanup_state = existing_cleanup
+                    else:
+                        try:
+                            cleanup_state = cleanup_revoked_asset(asset, session)
+                            recovered += 1
+                        except Exception:
+                            failed += 1
+                            cleanup_state = "PENDING"
+                    if cleanup_state == "MANUAL_REVIEW":
+                        progress["manual"] += 1
+                    elif cleanup_state != "COMPLETE":
+                        progress["pending"] += 1
                     continue
             except Exception:
                 failed += 1
@@ -488,6 +505,32 @@ def reconcile_handler(event, context):
         if not last_key:
             break
         scan_args["ExclusiveStartKey"] = last_key
+
+    for revocation in revocation_records:
+        progress = revocation_progress.get(
+            (revocation["pk"], revocation["consentId"]),
+            {"pending": 0, "manual": 0},
+        )
+        if progress["pending"]:
+            cleanup_status = "PROCESSING"
+        elif progress["manual"]:
+            cleanup_status = "MANUAL_REVIEW"
+        else:
+            cleanup_status = "COMPLETE"
+        try:
+            table.update_item(
+                Key={"pk": revocation["pk"], "sk": revocation["sk"]},
+                UpdateExpression="SET cleanupState = :cleanup_status, cleanupUpdatedAt = :updated",
+                ConditionExpression="cleanupState = :current_status",
+                ExpressionAttributeValues={
+                    ":cleanup_status": cleanup_status,
+                    ":current_status": revocation.get("cleanupState", "REQUESTED"),
+                    ":updated": now(),
+                },
+            )
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                failed += 1
 
     summary = {"examined": examined, "recovered": recovered, "failed": failed}
     print(json.dumps({"level": "INFO", "message": "upload_reconciliation_complete", **summary}))
