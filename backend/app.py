@@ -243,8 +243,11 @@ def reconcile_handler(event, context):
 
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
     scan_args = {
-        "FilterExpression": Attr("entityType").eq("ASSET") & Attr("state").is_in(["COMPLETING", "CANCELING"]),
-        "ProjectionExpression": "pk, sk, assetId, sessionId, objectKey, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
+        "FilterExpression": Attr("entityType").eq("ASSET") & (
+            Attr("state").is_in(["COMPLETING", "CANCELING"])
+            | (Attr("state").eq("UPLOADED") & Attr("inspectionDispatchState").eq("PENDING"))
+        ),
+        "ProjectionExpression": "pk, sk, assetId, sessionId, objectKey, objectVersionId, inspectionDispatchState, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
         "ExpressionAttributeNames": {"#state": "state"},
     }
     examined = 0
@@ -253,6 +256,18 @@ def reconcile_handler(event, context):
     while True:
         page = table.scan(**scan_args)
         for asset in page.get("Items", []):
+            if asset.get("state") == "UPLOADED" and asset.get("inspectionDispatchState") == "PENDING":
+                try:
+                    pk = asset.get("pk", "")
+                    if not isinstance(pk, str) or not pk.startswith("USER#"):
+                        raise RuntimeError("Stored asset owner partition is invalid.")
+                    owner_id = pk[len("USER#"):]
+                    dispatch_state = dispatch_pending_inspection(owner_id, asset["sessionId"], asset)
+                    if dispatch_state in {"QUEUED", "BLOCKED"}:
+                        recovered += 1
+                except Exception:
+                    failed += 1
+                continue
             if asset.get("state") not in {"COMPLETING", "CANCELING"}:
                 continue
             try:
