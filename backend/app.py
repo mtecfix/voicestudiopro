@@ -24,7 +24,12 @@ PART_BYTES = 8 * 1024 * 1024
 ALLOWED_TYPES = {"audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"}
 REQUIRED_SEGMENTS = ("segment-01", "segment-02", "segment-03", "segment-04")
 PENDING_ASSET_STATES = {"UPLOAD_PENDING", "COMPLETING", "CANCELING"}
-RETAKE_ASSET_STATES = {"CANCELED", "FAILED_COMPLETION", "REJECTED_SIZE", "REJECTED_METADATA", "REJECTED_FORMAT", "CONSENT_REVOKED"}
+COMPLETED_ASSET_STATES = {"UPLOADED", "MEDIA_QA_PASSED"}
+RETAKE_ASSET_STATES = {
+    "CANCELED", "FAILED_COMPLETION", "REJECTED_SIZE", "REJECTED_METADATA",
+    "REJECTED_FORMAT", "CONSENT_REVOKED", "MEDIA_QA_FAILED", "QUARANTINED",
+    "MALWARE_SCAN_REVIEW",
+}
 
 OWNER_SEGMENT_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 UUID_SEGMENT_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
@@ -757,7 +762,7 @@ def handler(event, context):
                     by_segment[segment_id],
                     key=lambda item: (item.get("createdAt") or "", item.get("assetId") or ""),
                 )
-                uploaded = [item for item in segment_assets if item.get("state") == "UPLOADED"]
+                uploaded = [item for item in segment_assets if item.get("state") in COMPLETED_ASSET_STATES]
                 pending_assets = [item for item in segment_assets if item.get("state") in PENDING_ASSET_STATES]
                 rejected_assets = [item for item in segment_assets if item.get("state") in RETAKE_ASSET_STATES]
                 if uploaded:
