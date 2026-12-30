@@ -276,11 +276,12 @@ def cleanup_revoked_asset(asset, session):
 
     table.update_item(
         Key={"pk": asset["pk"], "sk": asset["sk"]},
-        UpdateExpression="SET #state = :revoked, consentCleanupState = :cleanup_state, consentCleanupUpdatedAt = :updated",
+        UpdateExpression="SET #state = :revoked, inspectionDispatchState = :blocked, consentCleanupState = :cleanup_state, consentCleanupUpdatedAt = :updated",
         ConditionExpression="#state = :current_state",
         ExpressionAttributeNames={"#state": "state"},
         ExpressionAttributeValues={
             ":revoked": "CONSENT_REVOKED",
+            ":blocked": "BLOCKED",
             ":cleanup_state": cleanup_state,
             ":updated": now(),
             ":current_state": state,
