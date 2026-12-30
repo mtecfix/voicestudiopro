@@ -95,6 +95,7 @@ def _authorize_job(table, job) -> tuple[dict, dict, dict]:
         or asset.get("assetId") != job.asset_id
         or asset.get("sessionId") != job.session_id
         or asset.get("objectKey") != job.object_key
+        or asset.get("objectVersionId") != job.version_id
         or asset.get("state") != "UPLOADED"
     ):
         raise InspectionAuthorizationError("Asset record does not match a processable upload.")
@@ -172,11 +173,12 @@ def _commit_result(table, job, consent_id: str, state: str, qa: dict, error_code
                         "sk": {"S": f"ASSET#{job.asset_id}"},
                     },
                     "UpdateExpression": update_expression,
-                    "ConditionExpression": "#state = :uploaded AND objectKey = :object_key AND sessionId = :session_id",
+                    "ConditionExpression": "#state = :uploaded AND objectKey = :object_key AND objectVersionId = :version_id AND sessionId = :session_id",
                     "ExpressionAttributeNames": {"#state": "state"},
                     "ExpressionAttributeValues": {
                         **expression_values,
                         ":object_key": {"S": job.object_key},
+                        ":version_id": {"S": job.version_id},
                         ":session_id": {"S": job.session_id},
                     },
                 }
