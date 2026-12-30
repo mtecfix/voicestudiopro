@@ -150,6 +150,22 @@ Resources:
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
 
+  MediaInspectionDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  MediaInspectionQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      VisibilityTimeout: 1800
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt MediaInspectionDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
   UploadReconciliationFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -190,8 +206,15 @@ Resources:
     Properties:
       CodeUri: .
       Handler: backend.app.handler
+      Environment:
+        Variables:
+          INSPECTION_QUEUE_URL: !Ref MediaInspectionQueue
       Policies:
         - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt MediaInspectionQueue.Arn
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
