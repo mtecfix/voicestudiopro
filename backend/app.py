@@ -291,23 +291,29 @@ def reconcile_handler(event, context):
                         )
                         size = None
                     else:
-                        try:
-                            header = read_media_header(object_key, head.get("VersionId"))
-                        except Exception:
-                            failed += 1
-                            continue
-                        if not validate_media_signature(asset.get("contentType"), header):
-                            target_state = "REJECTED_FORMAT"
+                        version_id = head.get("VersionId")
+                        if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
+                            target_state = "REJECTED_METADATA"
                             size = None
                         else:
-                            target_state = "UPLOADED"
-                            size = int(head.get("ContentLength", 0))
+                            try:
+                                header = read_media_header(object_key, version_id)
+                            except Exception:
+                                failed += 1
+                                continue
+                            if not validate_media_signature(asset.get("contentType"), header):
+                                target_state = "REJECTED_FORMAT"
+                                size = None
+                            else:
+                                target_state = "UPLOADED"
+                                size = int(head.get("ContentLength", 0))
 
             values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
             update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
             if size is not None:
-                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size REMOVE expiresIn"
+                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size, objectVersionId = :version_id REMOVE expiresIn"
                 values[":size"] = size
+                values[":version_id"] = version_id
             try:
                 table.update_item(
                     Key={"pk": asset["pk"], "sk": asset["sk"]},
@@ -753,6 +759,12 @@ def handler(event, context):
             if not session or not asset or asset.get("sessionId") != session_id:
                 return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
             if asset.get("state") == "UPLOADED" and asset.get("objectVersionId"):
+                revoked = table.get_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{session.get('consentId', '')}"},
+                    ConsistentRead=True,
+                ).get("Item")
+                if revoked:
+                    return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
                 try:
                     enqueue_media_inspection(
                         uid, session_id, asset_id,
