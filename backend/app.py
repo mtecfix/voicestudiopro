@@ -307,6 +307,8 @@ def reconcile_handler(event, context):
     while True:
         page = table.scan(**scan_args)
         for asset in page.get("Items", []):
+            if asset.get("entityType") != "ASSET":
+                continue
             if asset.get("consentCleanupState") in {"COMPLETE", "MANUAL_REVIEW"}:
                 continue
             try:
@@ -318,7 +320,9 @@ def reconcile_handler(event, context):
                     ConsistentRead=True,
                 ).get("Item")
                 consent_id = session.get("consentId") if session else None
-                revoked = bool(consent_id and table.get_item(
+                if not session or not consent_id:
+                    raise RuntimeError("Asset session or consent reference is unavailable.")
+                revoked = bool(table.get_item(
                     Key={"pk": asset["pk"], "sk": f"REVOCATION#{consent_id}"},
                     ConsistentRead=True,
                 ).get("Item"))
