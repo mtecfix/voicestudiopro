@@ -193,6 +193,14 @@ class MediaWorkerTests(unittest.TestCase):
         self.assertEqual(s3.calls, [])
         self.assertEqual(table.meta.client.calls, [])
 
+    def test_already_revoked_asset_is_idempotently_acknowledged(self):
+        table = make_table(state="CONSENT_REVOKED")
+        s3 = FakeS3()
+        result = process_inspection_job(make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder)
+        self.assertTrue(result["idempotent"])
+        self.assertEqual(result["state"], "CONSENT_REVOKED")
+        self.assertEqual(s3.calls, [])
+
     def test_rejects_s3_version_not_persisted_on_asset(self):
         table = make_table()
         table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]["objectVersionId"] = "different-version"
