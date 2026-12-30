@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 
-from fakes import ASSET, OTHER_SESSION, ClientError, FakeS3, FakeTable, event, records
+from fakes import ASSET, OTHER_SESSION, SESSION, ClientError, FakeS3, FakeTable, event, records
 
 import app
 
