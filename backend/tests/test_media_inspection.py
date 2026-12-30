@@ -71,6 +71,14 @@ class MediaInspectionContractTests(unittest.TestCase):
                 with self.assertRaises(InvalidInspectionJob):
                     parse_inspection_job(payload, BUCKET)
 
+    def test_rejects_event_ids_with_control_or_path_characters(self):
+        for event_id in ("event\\nforged", "../foreign-event", "event id"):
+            payload = valid_payload()
+            payload["eventId"] = event_id
+            with self.subTest(event_id=event_id):
+                with self.assertRaises(InvalidInspectionJob):
+                    parse_inspection_job(payload, BUCKET)
+
     def test_rejects_missing_version_id_and_oversized_fields(self):
         payload = valid_payload()
         payload["versionId"] = ""
