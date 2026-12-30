@@ -304,6 +304,12 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "UPLOADED")
         self.assertEqual(self.table.items[KEY]["actualSizeBytes"], 4096)
         self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "PENDING")
+
+        dispatch = app.reconcile_handler({}, None)
+        self.assertEqual(dispatch["recovered"], 1)
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "QUEUED")
+        self.assertEqual(len(self.queue.messages), 1)
 
     def test_stale_completion_without_object_is_aborted_and_failed(self):
         self.table.items[KEY]["state"] = "COMPLETING"
