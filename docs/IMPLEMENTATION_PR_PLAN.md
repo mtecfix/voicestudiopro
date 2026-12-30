@@ -24,7 +24,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#29](https://github.com/mtecfix/voicestudiopro/pull/29) | Add consent-aware versioned SQS media-inspection worker core (Linear MET-95) | #28 | Full Application CI and Secret scan passed after fixture corrections |
 | [#30](https://github.com/mtecfix/voicestudiopro/pull/30) | Persist S3 object version and enqueue media inspection (Linear MET-96) | #29 | Full Application CI passed: cfn-lint, backend (122 tests), frontend build/unit and Playwright E2E; Secret scan passed on initial PR commit |
 | [#31](https://github.com/mtecfix/voicestudiopro/pull/31) | Package and wire SQS media inspection worker runtime (Linear MET-97) | #30 | Full Application CI and Secret scan passed: cfn-lint, pinned archive SHA-256, in-container FFmpeg WAV smoke test, 122 backend tests and frontend E2E |
-| [#32](https://github.com/mtecfix/voicestudiopro/pull/32) | Reconcile exact-version media cleanup after consent revocation (Linear MET-98) | #31 | Full Application CI and Secret scan passed: cfn-lint, 129 backend tests, Docker smoke test and frontend E2E |
+| [#32](https://github.com/mtecfix/voicestudiopro/pull/32) | Reconcile exact-version media cleanup after consent revocation (Linear MET-98) | #31 | Previous revision full CI and Secret scan passed; latest fail-closed missing-session guard is rerunning |
 
 ### Independent documentation PRs
 
