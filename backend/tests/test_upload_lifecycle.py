@@ -375,6 +375,24 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")]["cleanupState"], "MANUAL_REVIEW")
         self.assertEqual(self.s3.deleted, [])
 
+    def test_revocation_cleanup_does_not_claim_complete_when_session_is_missing(self):
+        self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
+        self.table.items[KEY]["objectVersionId"] = "version-1"
+        self.table.items.pop(("USER#user-1", f"SESSION#{SESSION}"))
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {
+            "pk": revocation_key[0], "sk": revocation_key[1],
+            "entityType": "CONSENT_REVOCATION",
+            "consentId": "44444444-4444-4444-4444-444444444444",
+            "cleanupState": "REQUESTED",
+        }
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "MANUAL_REVIEW")
+        self.assertEqual(self.s3.deleted, [])
+
     def test_revocation_cleanup_retries_s3_delete_failure(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
         self.table.items[KEY]["objectVersionId"] = "version-1"
