@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from fakes import ASSET, CONSENT, SESSION, FakeTable, records
+from media_acoustic_qa import AcousticQaResult
 from media_decoder import DecoderLimits, MediaDecodeError, MediaInspection
 from media_inspection import parse_inspection_job
 from media_worker import (
@@ -136,13 +137,43 @@ def good_decoder(path, limits):
     )
 
 
+def good_acoustic(path, duration_seconds, limits):
+    return AcousticQaResult(
+        schema_version=1,
+        passed=True,
+        error_code=None,
+        speech_ratio=0.65,
+        silence_ratio=0.30,
+        clipping_ratio=0.0,
+        peak_dbfs=-8.0,
+        rms_dbfs=-22.0,
+        analyzed_duration_seconds=duration_seconds,
+        vad_mode=2,
+    )
+
+
+def no_speech_acoustic(path, duration_seconds, limits):
+    return AcousticQaResult(
+        schema_version=1,
+        passed=False,
+        error_code="NO_SPEECH",
+        speech_ratio=0.0,
+        silence_ratio=1.0,
+        clipping_ratio=0.0,
+        peak_dbfs=-120.0,
+        rms_dbfs=-120.0,
+        analyzed_duration_seconds=duration_seconds,
+        vad_mode=2,
+    )
+
+
 class MediaWorkerTests(unittest.TestCase):
     def test_authorized_exact_version_is_decoded_and_committed(self):
         table = make_table()
         s3 = FakeS3()
         with tempfile.TemporaryDirectory() as directory:
             result = process_inspection_job(
-                make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder, temp_dir=directory
+                make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder, acoustic_analyzer=good_acoustic, temp_dir=directory
             )
             self.assertEqual(result["state"], "MEDIA_QA_PASSED")
             self.assertEqual(s3.calls[0]["VersionId"], VERSION)
@@ -247,13 +278,30 @@ class MediaWorkerTests(unittest.TestCase):
                 with self.assertRaises(InspectionObjectError):
                     process_inspection_job(make_job(), make_table(), s3, BUCKET, LIMITS, decoder=good_decoder)
 
+    def test_no_speech_fails_acoustic_qa_and_is_not_profile_eligible(self):
+        table = make_table()
+        with tempfile.TemporaryDirectory() as directory:
+            result = process_inspection_job(
+                make_job(), table, FakeS3(), BUCKET, LIMITS,
+                decoder=good_decoder, acoustic_analyzer=no_speech_acoustic,
+                temp_dir=directory,
+            )
+        self.assertEqual(result["state"], "MEDIA_QA_FAILED")
+        self.assertEqual(result["errorCode"], "NO_SPEECH")
+        asset = table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]
+        self.assertEqual(asset["mediaQaErrorCode"], "NO_SPEECH")
+        qa = json.loads(asset["mediaQa"])
+        self.assertEqual(qa["schemaVersion"], 2)
+        self.assertFalse(qa["acoustic"]["passed"])
+        self.assertEqual(qa["acoustic"]["error_code"], "NO_SPEECH")
+
     def test_decode_failure_is_recorded_without_persisting_raw_decoder_message(self):
         table = make_table()
         def failed_decoder(path, limits):
             raise MediaDecodeError("DECODE_FAILED", "raw decoder diagnostic must not be stored")
         with tempfile.TemporaryDirectory() as directory:
             result = process_inspection_job(
-                make_job(), table, FakeS3(), BUCKET, LIMITS, decoder=failed_decoder, temp_dir=directory
+                make_job(), table, FakeS3(), BUCKET, LIMITS, decoder=failed_decoder, acoustic_analyzer=good_acoustic, temp_dir=directory
             )
         self.assertEqual(result["state"], "MEDIA_QA_FAILED")
         asset = table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]
