@@ -1125,6 +1125,12 @@ def handler(event, context):
                 dispatch_state = dispatch_pending_inspection(uid, session_id, asset)
                 if dispatch_state == "BLOCKED":
                     return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "Recording consent is no longer active."}})
+                if dispatch_state == "SCAN_PENDING":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_PENDING", "versionId": version_id})
+                if dispatch_state == "QUARANTINED":
+                    return response(202, {"assetId": asset_id, "state": "QUARANTINED", "versionId": version_id})
+                if dispatch_state == "MALWARE_SCAN_REVIEW":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_REVIEW", "versionId": version_id})
             except Exception:
                 return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
             return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "sizeBytes": actual_size, "versionId": version_id})
