@@ -307,6 +307,7 @@ def reconcile_handler(event, context):
     failed = 0
     revocation_records = []
     revocation_progress = {}
+    unresolved_by_owner = {}
     while True:
         page = table.scan(**scan_args)
         for asset in page.get("Items", []):
@@ -350,6 +351,9 @@ def reconcile_handler(event, context):
                     continue
             except Exception:
                 failed += 1
+                owner_partition = asset.get("pk")
+                if isinstance(owner_partition, str) and owner_partition.startswith("USER#"):
+                    unresolved_by_owner[owner_partition] = True
                 continue
 
             if asset.get("state") == "UPLOADED" and asset.get("inspectionDispatchState") == "PENDING":
@@ -512,10 +516,10 @@ def reconcile_handler(event, context):
             (revocation["pk"], revocation["consentId"]),
             {"pending": 0, "manual": 0},
         )
-        if progress["pending"]:
-            cleanup_status = "PROCESSING"
-        elif progress["manual"]:
+        if unresolved_by_owner.get(revocation["pk"]) or progress["manual"]:
             cleanup_status = "MANUAL_REVIEW"
+        elif progress["pending"]:
+            cleanup_status = "PROCESSING"
         else:
             cleanup_status = "COMPLETE"
         try:
