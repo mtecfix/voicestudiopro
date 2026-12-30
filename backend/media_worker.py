@@ -14,8 +14,12 @@ from typing import Callable
 
 import boto3
 
-from media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
-from media_inspection import InvalidInspectionJob, parse_sqs_record
+try:
+    from .media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
+    from .media_inspection import InvalidInspectionJob, parse_sqs_record
+except ImportError:  # direct module import in the existing unittest harness
+    from media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
+    from media_inspection import InvalidInspectionJob, parse_sqs_record
 
 
 class InspectionAuthorizationError(RuntimeError):
