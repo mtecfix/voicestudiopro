@@ -11,6 +11,8 @@ from botocore.config import Config
 
 dynamodb = boto3.resource("dynamodb")
 s3 = boto3.client("s3", config=Config(signature_version="s3v4"))
+sqs = boto3.client("sqs")
+inspection_queue_url = os.environ.get("INSPECTION_QUEUE_URL", "")
 table = dynamodb.Table(os.environ["TABLE_NAME"])
 bucket = os.environ["MEDIA_BUCKET"]
 MAX_BYTES = 200 * 1024 * 1024
@@ -102,6 +104,30 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def enqueue_media_inspection(owner_id, session_id, asset_id, object_key, version_id):
+    """Publish only an owner-scoped, persisted S3 object version for inspection."""
+    if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
+        raise ValueError("A valid versioned media object is required for inspection.")
+    if not inspection_queue_url:
+        raise RuntimeError("Media inspection queue is not configured.")
+    payload = {
+        "schemaVersion": 1,
+        "eventId": str(uuid.uuid4()),
+        "ownerId": owner_id,
+        "sessionId": session_id,
+        "assetId": asset_id,
+        "bucket": bucket,
+        "objectKey": build_asset_object_key(owner_id, session_id, asset_id),
+        "versionId": version_id,
+    }
+    if payload["objectKey"] != object_key:
+        raise RuntimeError("Stored media object key failed ownership validation.")
+    return sqs.send_message(
+        QueueUrl=inspection_queue_url,
+        MessageBody=json.dumps(payload, separators=(",", ":"), sort_keys=True),
+    )
+
+
 def validate_uploaded_object(head, asset, session_id, asset_id):
     actual_size = int(head.get("ContentLength", 0))
     if actual_size < 1 or actual_size != asset["expectedSizeBytes"] or actual_size > MAX_BYTES:
@@ -131,8 +157,11 @@ def validate_media_signature(content_type, header):
     return False
 
 
-def read_media_header(object_key):
-    result = s3.get_object(Bucket=bucket, Key=object_key, Range="bytes=0-63")
+def read_media_header(object_key, version_id=None):
+    args = {"Bucket": bucket, "Key": object_key, "Range": "bytes=0-63"}
+    if version_id:
+        args["VersionId"] = version_id
+    result = s3.get_object(**args)
     body = result.get("Body")
     if body is None:
         raise RuntimeError("S3 did not return the requested media header.")
@@ -263,7 +292,7 @@ def reconcile_handler(event, context):
                         size = None
                     else:
                         try:
-                            header = read_media_header(object_key)
+                            header = read_media_header(object_key, head.get("VersionId"))
                         except Exception:
                             failed += 1
                             continue
@@ -723,6 +752,15 @@ def handler(event, context):
             ).get("Item")
             if not session or not asset or asset.get("sessionId") != session_id:
                 return response(404, {"error": {"code": "ASSET_NOT_FOUND", "message": "Recording asset was not found."}})
+            if asset.get("state") == "UPLOADED" and asset.get("objectVersionId"):
+                try:
+                    enqueue_media_inspection(
+                        uid, session_id, asset_id,
+                        owned_asset_object_key(uid, asset), asset["objectVersionId"],
+                    )
+                except Exception:
+                    return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
+                return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "versionId": asset["objectVersionId"]})
             if asset.get("state") != "UPLOAD_PENDING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
             # S3 is authoritative: never trust client-supplied ETags or part completion claims.
@@ -785,7 +823,18 @@ def handler(event, context):
                 UploadId=asset["uploadId"],
                 MultipartUpload={"Parts": normalized},
             )
-            head = s3.head_object(Bucket=bucket, Key=owned_asset_object_key(uid, asset))
+            object_key = owned_asset_object_key(uid, asset)
+            head = s3.head_object(Bucket=bucket, Key=object_key)
+            version_id = head.get("VersionId")
+            if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ConditionExpression="#state = :completing",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": "REJECTED_METADATA", ":completing": "COMPLETING", ":updated": now()},
+                )
+                return response(400, {"error": {"code": "MEDIA_VERSION_MISSING", "message": "The uploaded media object does not have a valid version identifier."}})
             actual_size = int(head.get("ContentLength", 0))
             validation_error = validate_uploaded_object(head, asset, session_id, asset_id)
             if validation_error:
@@ -799,7 +848,7 @@ def handler(event, context):
                 )
                 message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
                 return response(400, {"error": {"code": validation_error, "message": message}})
-            header = read_media_header(owned_asset_object_key(uid, asset))
+            header = read_media_header(object_key, version_id)
             if not validate_media_signature(asset.get("contentType"), header):
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
@@ -812,12 +861,16 @@ def handler(event, context):
             updated = now()
             table.update_item(
                 Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                UpdateExpression="SET #state = :state, actualSizeBytes = :size, updatedAt = :updated REMOVE expiresIn",
+                UpdateExpression="SET #state = :state, actualSizeBytes = :size, objectVersionId = :version_id, updatedAt = :updated REMOVE expiresIn",
                 ConditionExpression="#state = :completing",
                 ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":state": "UPLOADED", ":completing": "COMPLETING", ":size": actual_size, ":updated": updated},
+                ExpressionAttributeValues={":state": "UPLOADED", ":completing": "COMPLETING", ":size": actual_size, ":version_id": version_id, ":updated": updated},
             )
-            return response(200, {"assetId": asset_id, "state": "UPLOADED", "sizeBytes": actual_size})
+            try:
+                enqueue_media_inspection(uid, session_id, asset_id, object_key, version_id)
+            except Exception:
+                return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
+            return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "sizeBytes": actual_size, "versionId": version_id})
 
         return response(404, {"error": {"code": "NOT_FOUND", "message": "Route was not found."}})
     except PermissionError:
