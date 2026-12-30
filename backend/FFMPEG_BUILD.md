@@ -8,7 +8,7 @@
 - Selected artifact: `ffmpeg-N-131207-gda8c815cd5-linux64-lgpl.tar.xz`.
 - Variant: upstream release page labels this as the LGPL static build; the GPL artifact is not selected.
 - SHA-256: `b024b47b43278a461f17012cc539702bd69ecc597001033ecb839f05ea3eafed`.
-- Release page: https://github.com/FFmpeg/FFmpeg-Builds/releases/tag/autobuild-2026-12-30-12-43
+- Release page: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-30-12-43
 - Container base: AWS Lambda Python 3.12 (Amazon Linux 2023).
 - Architecture: Linux x86_64.
 
