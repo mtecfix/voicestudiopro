@@ -173,7 +173,7 @@ class MediaWorkerTests(unittest.TestCase):
         s3 = FakeS3()
         with tempfile.TemporaryDirectory() as directory:
             result = process_inspection_job(
-                make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder, acoustic_analyzer=good_acoustic, acoustic_analyzer=good_acoustic, temp_dir=directory
+                make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder, acoustic_analyzer=good_acoustic, temp_dir=directory
             )
             self.assertEqual(result["state"], "MEDIA_QA_PASSED")
             self.assertEqual(s3.calls[0]["VersionId"], VERSION)
@@ -256,7 +256,7 @@ class MediaWorkerTests(unittest.TestCase):
             }),
         }
         result = handle_sqs_event(
-            {"Records": [record]}, table, s3, BUCKET, LIMITS, decoder=decoder
+            {"Records": [record]}, table, s3, BUCKET, LIMITS, decoder=decoder, acoustic_analyzer=good_acoustic
         )
         self.assertEqual(result, {"batchItemFailures": []})
         self.assertEqual(s3.calls, [])
@@ -283,7 +283,7 @@ class MediaWorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = process_inspection_job(
                 make_job(), table, FakeS3(), BUCKET, LIMITS,
-                decoder=good_decoder, acoustic_analyzer=good_acoustic, acoustic_analyzer=no_speech_acoustic,
+                decoder=good_decoder, acoustic_analyzer=no_speech_acoustic,
                 temp_dir=directory,
             )
         self.assertEqual(result["state"], "MEDIA_QA_FAILED")
@@ -301,7 +301,7 @@ class MediaWorkerTests(unittest.TestCase):
             raise MediaDecodeError("DECODE_FAILED", "raw decoder diagnostic must not be stored")
         with tempfile.TemporaryDirectory() as directory:
             result = process_inspection_job(
-                make_job(), table, FakeS3(), BUCKET, LIMITS, decoder=failed_decoder, acoustic_analyzer=good_acoustic, acoustic_analyzer=good_acoustic, temp_dir=directory
+                make_job(), table, FakeS3(), BUCKET, LIMITS, decoder=failed_decoder, acoustic_analyzer=good_acoustic, temp_dir=directory
             )
         self.assertEqual(result["state"], "MEDIA_QA_FAILED")
         asset = table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]
