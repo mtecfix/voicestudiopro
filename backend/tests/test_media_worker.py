@@ -182,6 +182,15 @@ class MediaWorkerTests(unittest.TestCase):
                 with self.assertRaises(InspectionAuthorizationError):
                     process_inspection_job(make_job(), table, FakeS3(), BUCKET, LIMITS, decoder=good_decoder)
 
+    def test_duplicate_sqs_delivery_is_idempotently_acknowledged(self):
+        table = make_table(state="MEDIA_QA_PASSED")
+        s3 = FakeS3()
+        result = process_inspection_job(make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder)
+        self.assertTrue(result["idempotent"])
+        self.assertEqual(result["state"], "MEDIA_QA_PASSED")
+        self.assertEqual(s3.calls, [])
+        self.assertEqual(table.meta.client.calls, [])
+
     def test_rejects_s3_version_not_persisted_on_asset(self):
         table = make_table()
         table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]["objectVersionId"] = "different-version"
