@@ -28,13 +28,13 @@ COPY requirements.txt ${LAMBDA_TASK_ROOT}/requirements.txt
 RUN python -m pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements.txt
 
 RUN mkdir -p ${LAMBDA_TASK_ROOT}/backend
-COPY backend/app.py backend/media_decoder.py backend/media_inspection.py backend/media_worker.py ${LAMBDA_TASK_ROOT}/backend/
+COPY backend/app.py backend/media_acoustic_qa.py backend/media_decoder.py backend/media_inspection.py backend/media_worker.py ${LAMBDA_TASK_ROOT}/backend/
 
 ENV PYTHONPATH=${LAMBDA_TASK_ROOT}
 
 # Verify the package imports during image build; AWS runtime variables are
 # placeholders here and are replaced by the SAM function environment.
 RUN TABLE_NAME=build-placeholder MEDIA_BUCKET=build-placeholder AWS_DEFAULT_REGION=us-east-1 \
-    python -c "from backend.media_worker import lambda_handler; print('worker import ok')"
+    python -c "import webrtcvad; from backend.media_worker import lambda_handler; print('worker import and WebRTC VAD ok')"
 
 CMD ["backend.media_worker.lambda_handler"]
