@@ -342,6 +342,22 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.s3.aborted, ["up-1"])
         self.assertEqual(self.s3.deleted, [])
 
+    def test_cleanup_helper_marks_unversioned_existing_object_for_manual_review(self):
+        asset = self.table.items[KEY]
+        asset["state"] = "MEDIA_QA_FAILED"
+        self.s3.head_object = lambda **_: {
+            "ContentLength": 4096, "ContentType": "audio/webm",
+            "Metadata": {"session-id": SESSION, "asset-id": ASSET},
+        }
+        session = self.table.items[("USER#user-1", f"SESSION#{SESSION}")]
+
+        result = app.cleanup_revoked_asset(asset, session)
+
+        self.assertEqual(result, "MANUAL_REVIEW")
+        self.assertEqual(asset["consentCleanupState"], "MANUAL_REVIEW")
+        self.assertEqual(asset["inspectionDispatchState"], "BLOCKED")
+        self.assertEqual(self.s3.deleted, [])
+
     def test_revocation_cleanup_marks_unversioned_existing_object_for_manual_review(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_FAILED"
         self.s3.head_object = lambda **_: {
