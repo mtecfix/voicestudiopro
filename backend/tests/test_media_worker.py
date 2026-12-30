@@ -76,7 +76,13 @@ class TransactionClient:
         update_data = update["Update"]
         key = update_data["Key"]
         asset = self.table.items.get((key["pk"]["S"], key["sk"]["S"]))
-        if not asset or asset.get("state") != "UPLOADED":
+        if (
+            not asset
+            or asset.get("state") != "UPLOADED"
+            or asset.get("objectKey") != values[":object_key"]["S"]
+            or asset.get("objectVersionId") != values[":version_id"]["S"]
+            or asset.get("sessionId") != values[":session_id"]["S"]
+        ):
             raise RuntimeError("asset condition failed")
         values = update_data["ExpressionAttributeValues"]
         asset["state"] = values[":target"]["S"]
@@ -88,6 +94,7 @@ class TransactionClient:
 
 def make_table(state="UPLOADED", purposes=None):
     items = records(state=state)
+    items[1]["objectVersionId"] = VERSION
     items.append({
         "pk": f"USER#{OWNER}",
         "sk": f"CONSENT#{CONSENT}",
@@ -174,6 +181,14 @@ class MediaWorkerTests(unittest.TestCase):
             with self.subTest(state=state, purposes=purposes):
                 with self.assertRaises(InspectionAuthorizationError):
                     process_inspection_job(make_job(), table, FakeS3(), BUCKET, LIMITS, decoder=good_decoder)
+
+    def test_rejects_s3_version_not_persisted_on_asset(self):
+        table = make_table()
+        table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]["objectVersionId"] = "different-version"
+        s3 = FakeS3()
+        with self.assertRaises(InspectionAuthorizationError):
+            process_inspection_job(make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder)
+        self.assertEqual(s3.calls, [])
 
     def test_rejects_revocation_before_download(self):
         table = make_table()
