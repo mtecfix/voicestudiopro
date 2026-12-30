@@ -298,3 +298,7 @@ Outputs:
     Value: !Ref MediaBucket
   MetadataTableName:
     Value: !Ref MetadataTable
+  MediaInspectionQueueUrl:
+    Value: !Ref MediaInspectionQueue
+  MediaInspectionDeadLetterQueueUrl:
+    Value: !Ref MediaInspectionDeadLetterQueue
