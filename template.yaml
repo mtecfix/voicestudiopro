@@ -327,6 +327,7 @@ Resources:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:UpdateItem
                 - dynamodb:TransactWriteItems
               Resource: !GetAtt MetadataTable.Arn
             - Effect: Allow
