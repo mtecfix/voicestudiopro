@@ -24,6 +24,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#29](https://github.com/mtecfix/voicestudiopro/pull/29) | Add consent-aware versioned SQS media-inspection worker core (Linear MET-95) | #28 | Full Application CI and Secret scan passed after fixture corrections |
 | [#30](https://github.com/mtecfix/voicestudiopro/pull/30) | Persist S3 object version and enqueue media inspection (Linear MET-96) | #29 | Full Application CI passed: cfn-lint, backend (122 tests), frontend build/unit and Playwright E2E; Secret scan passed on initial PR commit |
 | [#31](https://github.com/mtecfix/voicestudiopro/pull/31) | Package and wire SQS media inspection worker runtime (Linear MET-97) | #30 | Full Application CI and Secret scan passed: cfn-lint, pinned archive SHA-256, in-container FFmpeg WAV smoke test, 122 backend tests and frontend E2E |
+| [#32](https://github.com/mtecfix/voicestudiopro/pull/32) | Reconcile exact-version media cleanup after consent revocation (Linear MET-98) | #31 | CI running; tests cover exact-version deletion, multipart abort, manual review and retry |
 
 ### Independent documentation PRs
 
@@ -31,7 +32,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 - [#19](https://github.com/mtecfix/voicestudiopro/pull/19) aligns the product overview with the accepted product scope.
 - [#26](https://github.com/mtecfix/voicestudiopro/pull/26) reconciles this implementation plan and the decoder runtime decision with current repository state.
 
-PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30 → #31. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
+PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30 → #31 → #32. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
 
 ## Tenant-isolation invariants and remaining checks
 
@@ -93,6 +94,8 @@ PR #27 defines a strict, versioned SQS message contract and validates bucket, ow
 
 ### 5. Consent lifecycle, retention, deletion and audit
 
+- PR #32 makes the revocation endpoint report cleanup as REQUESTED and extends scheduled reconciliation to abort multipart uploads and delete exact persisted S3 object versions. Legacy objects without a verifiable version are marked MANUAL_REVIEW; the API role retains no delete permissions.
+- Provider-side derived artifacts, backups and final retention policy remain unresolved.
 - Make consent evidence purpose-specific for capture, profile creation, provider processing, synthesis and video.
 - Block new uploads, profile creation and provider submissions after revocation.
 - Define safe handling for in-flight jobs, derived media, provider artifacts and cached copies.
