@@ -127,7 +127,7 @@ class FakeS3:
 def records(state="UPLOAD_PENDING", user="user-1"):
     pk = f"USER#{user}"
     return [{"pk": pk, "sk": f"SESSION#{SESSION}", "state": "CREATED", "consentId": CONSENT, "speakerType": "own_voice", "createdAt": "t0"},
-            {"pk": pk, "sk": f"ASSET#{ASSET}", "entityType": "ASSET", "assetId": ASSET, "sessionId": SESSION, "state": state, "objectKey": "raw/key", "uploadId": "up-1",
+            {"pk": pk, "sk": f"ASSET#{ASSET}", "entityType": "ASSET", "assetId": ASSET, "sessionId": SESSION, "state": state, "objectKey": f"raw/{user}/{SESSION}/{ASSET}", "uploadId": "up-1",
              "partCount": 1, "expectedSizeBytes": 4096, "contentType": "audio/webm"}]
 
 

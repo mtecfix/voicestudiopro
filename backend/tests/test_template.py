@@ -23,6 +23,19 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
         self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
+    def test_recording_api_role_uses_minimum_dynamodb_and_s3_actions(self):
+        api_policy = TEMPLATE.split("  RecordingApiFunction:", 1)[1].split("\nOutputs:", 1)[0]
+
+        self.assertNotIn("DynamoDBCrudPolicy", api_policy)
+        self.assertNotIn("dynamodb:Scan", api_policy)
+        self.assertNotIn("dynamodb:DeleteItem", api_policy)
+        self.assertNotIn("s3:DeleteObject", api_policy)
+        self.assertNotIn("s3:DeleteObjectVersion", api_policy)
+        for action in ("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"):
+            self.assertIn(f"- {action}", api_policy)
+        for action in ("s3:AbortMultipartUpload", "s3:ListMultipartUploadParts", "s3:PutObject", "s3:GetObject"):
+            self.assertIn(f"- {action}", api_policy)
+
     def test_authenticated_dataset_qa_route_is_exposed(self):
         self.assertIn("Path: /recording-sessions/{sessionId}/qa", TEMPLATE)
         self.assertIn("Method: GET", TEMPLATE)
