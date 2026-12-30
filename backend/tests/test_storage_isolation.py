@@ -73,6 +73,37 @@ class PerUserStorageIsolationTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 404)
         self.assertEqual(storage.aborted, [])
 
+    def test_account_cannot_resume_another_accounts_upload_or_mint_presigned_urls(self):
+        from unittest import mock
+        from fakes import FakeS3, FakeTable, event, records
+
+        table = FakeTable(*records(user="user-A"))
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            result = app.handler(event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/resume",
+                user="user-B",
+            ), None)
+        self.assertEqual(result["statusCode"], 404)
+        self.assertEqual(storage.presigned, [])
+        self.assertEqual(storage.aborted, [])
+
+    def test_account_cannot_complete_another_accounts_upload(self):
+        from unittest import mock
+        from fakes import FakeS3, FakeTable, event, records
+
+        table = FakeTable(*records(user="user-A"))
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            result = app.handler(event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/complete",
+                user="user-B",
+                body={"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"'}]},
+            ), None)
+        self.assertEqual(result["statusCode"], 404)
+        self.assertEqual(storage.completed, [])
+        self.assertEqual(storage.deleted, [])
+
     def test_corrupt_foreign_object_key_fails_closed_before_s3(self):
         from unittest import mock
         from fakes import ASSET, SESSION, FakeS3, FakeTable, event, records
