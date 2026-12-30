@@ -40,7 +40,7 @@ PRs #7–#14 are merged into `main`. They deliver stale-upload recovery, fronten
 Current open draft PRs:
 - [PR #15 — Define per-user storage isolation](https://github.com/mtecfix/voicestudiopro/pull/15): Application CI and secret scan passed; security review and remaining integration tests are still required.
 - [PR #16 — Enforce owner-scoped media storage keys](https://github.com/mtecfix/voicestudiopro/pull/16): first backend CI run failed on two stale test fixtures; secret scan and frontend checks passed.
-- [PR #17 — Fix storage-isolation test fixtures](https://github.com/mtecfix/voicestudiopro/pull/17): fixes those two fixture expectations. Backend CI has passed; frontend checks are still running as of this handoff.
+- [PR #17 — Fix storage-isolation test fixtures](https://github.com/mtecfix/voicestudiopro/pull/17): fixes those two fixture expectations. Backend CI, frontend typecheck/build, frontend unit tests, Playwright E2E and secret scan have all passed.
 
 PRs #15, #16 and #17 are stacked in that order and must be reviewed/merged in dependency order. None is merged yet.
 
