@@ -16,8 +16,8 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#20](https://github.com/mtecfix/voicestudiopro/pull/20) | Two-user tests for foreign resume and completion | #17 | Application CI and secret scan passed |
 | [#21](https://github.com/mtecfix/voicestudiopro/pull/21) | Reject corrupted persisted S3 keys on resume and completion | #20 | Application CI and secret scan passed |
 | [#22](https://github.com/mtecfix/voicestudiopro/pull/22) | Require reconciliation asset sort key to match asset ID | #21 | After correcting a test fixture, full Application CI and secret scan passed |
-| [#23](https://github.com/mtecfix/voicestudiopro/pull/23) | Narrow API Lambda DynamoDB and S3 IAM actions | #22 | Included in the latest #24 branch CI; backend passed, frontend still running at last check |
-| [#24](https://github.com/mtecfix/voicestudiopro/pull/24) | Two-user test: foreign caller cannot create upload intent | #23 | Secret scan and backend passed; frontend/Playwright was still running at last check |
+| [#23](https://github.com/mtecfix/voicestudiopro/pull/23) | Narrow API Lambda DynamoDB and S3 IAM actions | #22 | Included in descendant #27 full Application CI and secret scan; passed |
+| [#24](https://github.com/mtecfix/voicestudiopro/pull/24) | Two-user test: foreign caller cannot create upload intent | #23 | Included in descendant #27 full Application CI and secret scan; passed (its own Playwright install was slow) |
 | [#25](https://github.com/mtecfix/voicestudiopro/pull/25) | Add `cfn-lint template.yaml` to backend CI | #24 | cfn-lint, backend tests and frontend build/unit/E2E passed |
 | [#27](https://github.com/mtecfix/voicestudiopro/pull/27) | Define strict versioned SQS media-inspection job contract (Linear MET-93) | #25 | Full Application CI and secret scan passed, including 94 backend tests and Playwright E2E |
 | [#28](https://github.com/mtecfix/voicestudiopro/pull/28) | Add bounded shell-free FFprobe/FFmpeg inspection component (Linear MET-94) | #27 | CI queued; includes a real FFmpeg synthetic-WAV integration test |
