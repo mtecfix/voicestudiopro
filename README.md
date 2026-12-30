@@ -46,7 +46,8 @@ Current open draft PRs:
 - [PR #22 — Validate reconciliation asset sort keys](https://github.com/mtecfix/voicestudiopro/pull/22): initial CI exposed an incomplete test fixture; the fixture was corrected. The latest backend job passed and frontend CI is still running.
 - [PR #23 — Narrow API Lambda IAM permissions](https://github.com/mtecfix/voicestudiopro/pull/23): replaces broad DynamoDB CRUD and unnecessary API-role S3 delete permissions with explicit actions. Its branch was rebased onto the corrected PR #22 head; CI for the latest commit is pending.
 - [PR #24 — Reject cross-user upload intent creation](https://github.com/mtecfix/voicestudiopro/pull/24): adds a two-user test proving a foreign caller cannot start an S3 multipart upload against another user's session; CI is pending.
-- [PR #25 — Validate the SAM template in CI](https://github.com/mtecfix/voicestudiopro/pull/25): adds `cfn-lint template.yaml` to backend CI; CI is pending.
+- [PR #25 — Validate the SAM template in CI](https://github.com/mtecfix/voicestudiopro/pull/25): adds `cfn-lint template.yaml` to backend CI; cfn-lint, backend tests and frontend build/unit tests passed, with Playwright E2E still running at the last check.
+- [PR #26 — Reconcile the implementation PR plan and decoder gates](https://github.com/mtecfix/voicestudiopro/pull/26): updates the stale PR sequence and clarifies decoder runtime assumptions and deployment gates.
 
 The storage-isolation/security chain is #15 → #16 → #17 → #20 → #21 → #22 → #23. PRs #18 and #19 are independent documentation drafts. All remain unmerged and require review; passing CI does not replace security review or AWS integration validation.
 
