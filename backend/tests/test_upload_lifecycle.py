@@ -349,6 +349,39 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.table.items[KEY]["malwareScanStatus"], "MANUAL_REVIEW")
         self.assertEqual(self.queue.messages, [])
 
+    def test_complete_reports_malware_scan_pending_without_queueing(self):
+        self.s3.malware_scan_status = None
+
+        status, body = self.call(COMPLETE)
+
+        self.assertEqual(status, 202)
+        self.assertEqual(body["state"], "MALWARE_SCAN_PENDING")
+        self.assertEqual(self.state(), "UPLOADED")
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "PENDING")
+        self.assertEqual(self.queue.messages, [])
+
+    def test_complete_quarantines_threat_tag_without_queueing(self):
+        self.s3.malware_scan_status = "THREATS_FOUND"
+
+        status, body = self.call(COMPLETE)
+
+        self.assertEqual(status, 202)
+        self.assertEqual(body["state"], "QUARANTINED")
+        self.assertEqual(self.state(), "QUARANTINED")
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "BLOCKED")
+        self.assertEqual(self.queue.messages, [])
+
+    def test_complete_sends_failed_scan_to_manual_review(self):
+        self.s3.malware_scan_status = "FAILED"
+
+        status, body = self.call(COMPLETE)
+
+        self.assertEqual(status, 202)
+        self.assertEqual(body["state"], "MALWARE_SCAN_REVIEW")
+        self.assertEqual(self.state(), "MALWARE_SCAN_REVIEW")
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "BLOCKED")
+        self.assertEqual(self.queue.messages, [])
+
     def test_revocation_cleanup_deletes_exact_uploaded_object_version(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
         self.table.items[KEY]["objectVersionId"] = "version-1"
