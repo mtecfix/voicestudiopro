@@ -20,6 +20,52 @@ REQUIRED_SEGMENTS = ("segment-01", "segment-02", "segment-03", "segment-04")
 PENDING_ASSET_STATES = {"UPLOAD_PENDING", "COMPLETING", "CANCELING"}
 RETAKE_ASSET_STATES = {"CANCELED", "FAILED_COMPLETION", "REJECTED_SIZE", "REJECTED_METADATA", "REJECTED_FORMAT", "CONSENT_REVOKED"}
 
+OWNER_SEGMENT_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
+UUID_SEGMENT_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
+
+
+def user_storage_prefix(owner_id):
+    """Return the only S3 namespace assigned to a verified Cognito subject."""
+    if not isinstance(owner_id, str) or not OWNER_SEGMENT_RE.fullmatch(owner_id):
+        raise ValueError("Authenticated owner identifier is invalid.")
+    return f"raw/{owner_id}/"
+
+
+def build_asset_object_key(owner_id, session_id, asset_id):
+    """Build an exact owner/session/asset key; callers must not accept raw keys."""
+    user_storage_prefix(owner_id)
+    if not isinstance(session_id, str) or not UUID_SEGMENT_RE.fullmatch(session_id):
+        raise ValueError("Session identifier is invalid.")
+    if not isinstance(asset_id, str) or not UUID_SEGMENT_RE.fullmatch(asset_id):
+        raise ValueError("Asset identifier is invalid.")
+    return f"raw/{owner_id}/{session_id}/{asset_id}"
+
+
+def owned_asset_object_key(owner_id, asset):
+    """Validate a persisted key against all three authenticated ownership fields."""
+    if not isinstance(asset, dict):
+        raise RuntimeError("Stored asset record is invalid.")
+    try:
+        expected = build_asset_object_key(owner_id, asset["sessionId"], asset["assetId"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError("Stored asset ownership metadata is invalid.") from exc
+    if asset.get("objectKey") != expected:
+        raise RuntimeError("Stored asset key does not match its authenticated owner.")
+    return expected
+
+
+def reconcile_asset_object_key(asset):
+    """Validate a background-worker key against the owner partition in its DB record."""
+    pk = asset.get("pk")
+    if not isinstance(pk, str) or not pk.startswith("USER#"):
+        raise RuntimeError("Stored asset owner partition is invalid.")
+    owner_id = pk[len("USER#"):]
+    asset_id = asset.get("assetId")
+    if not isinstance(asset_id, str) or asset.get("sk") != f"ASSET#{asset_id}":
+        raise RuntimeError("Stored asset sort key does not match its asset identifier.")
+    return owned_asset_object_key(owner_id, asset)
+
+
 
 def response(status, body):
     return {
@@ -125,7 +171,11 @@ def reconcile_handler(event, context):
                 continue
 
             examined += 1
-            object_key = asset["objectKey"]
+            try:
+                object_key = reconcile_asset_object_key(asset)
+            except RuntimeError:
+                failed += 1
+                continue
             try:
                 listing = s3.list_objects_v2(Bucket=bucket, Prefix=object_key, MaxKeys=1)
             except Exception:
@@ -500,7 +550,7 @@ def handler(event, context):
                 return response(400, {"error": {"code": "INVALID_SEGMENT_ID", "message": "Segment reference is invalid."}})
 
             asset_id = str(uuid.uuid4())
-            object_key = f"raw/{uid}/{session_id}/{asset_id}"
+            object_key = build_asset_object_key(uid, session_id, asset_id)
             upload = s3.create_multipart_upload(
                 Bucket=bucket, Key=object_key, ContentType=content_type,
                 ServerSideEncryption="AES256",
@@ -564,7 +614,7 @@ def handler(event, context):
             try:
                 while True:
                     page = s3.list_parts(
-                        Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"],
+                        Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"],
                         PartNumberMarker=marker,
                     )
                     for part in page.get("Parts", []):
@@ -588,7 +638,7 @@ def handler(event, context):
                     continue
                 url = s3.generate_presigned_url(
                     "upload_part",
-                    Params={"Bucket": bucket, "Key": asset["objectKey"],
+                    Params={"Bucket": bucket, "Key": owned_asset_object_key(uid, asset),
                             "UploadId": asset["uploadId"], "PartNumber": number},
                     ExpiresIn=600,
                 )
@@ -636,7 +686,7 @@ def handler(event, context):
             if state != "CANCELING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "Only a pending multipart upload can be canceled."}})
             try:
-                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+                s3.abort_multipart_upload(Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"])
             except Exception as exc:
                 # A retry after S3 abort but before the DynamoDB state update is safe.
                 if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
@@ -681,7 +731,7 @@ def handler(event, context):
             try:
                 while True:
                     page = s3.list_parts(
-                        Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"],
+                        Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"],
                         PartNumberMarker=marker,
                     )
                     for part in page.get("Parts", []):
@@ -721,7 +771,7 @@ def handler(event, context):
                 ConsistentRead=True,
             ).get("Item")
             if revoked:
-                s3.abort_multipart_upload(Bucket=bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+                s3.abort_multipart_upload(Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"])
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                     UpdateExpression="SET #state = :state, updatedAt = :updated",
@@ -731,11 +781,11 @@ def handler(event, context):
                 )
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             s3.complete_multipart_upload(
-                Bucket=bucket, Key=asset["objectKey"],
+                Bucket=bucket, Key=owned_asset_object_key(uid, asset),
                 UploadId=asset["uploadId"],
                 MultipartUpload={"Parts": normalized},
             )
-            head = s3.head_object(Bucket=bucket, Key=asset["objectKey"])
+            head = s3.head_object(Bucket=bucket, Key=owned_asset_object_key(uid, asset))
             actual_size = int(head.get("ContentLength", 0))
             validation_error = validate_uploaded_object(head, asset, session_id, asset_id)
             if validation_error:
@@ -749,7 +799,7 @@ def handler(event, context):
                 )
                 message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
                 return response(400, {"error": {"code": validation_error, "message": message}})
-            header = read_media_header(asset["objectKey"])
+            header = read_media_header(owned_asset_object_key(uid, asset))
             if not validate_media_signature(asset.get("contentType"), header):
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
