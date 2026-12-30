@@ -45,6 +45,8 @@ class FakeTable:
             item["updatedAt"] = ExpressionAttributeValues[":updated"]
         if ":size" in ExpressionAttributeValues:
             item["actualSizeBytes"] = ExpressionAttributeValues[":size"]
+        if ":version_id" in ExpressionAttributeValues:
+            item["objectVersionId"] = ExpressionAttributeValues[":version_id"]
         if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
             item.pop("expiresIn", None)
 
@@ -121,6 +123,7 @@ class FakeS3:
     def get_object(self, **kwargs):
         self._maybe_fail("get")
         self.last_get_range = kwargs.get("Range")
+        self.last_get_version = kwargs.get("VersionId")
         return {"Body": FakeBody(self.media_header)}
 
 
