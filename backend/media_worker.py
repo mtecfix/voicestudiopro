@@ -214,6 +214,28 @@ def _commit_result(table, job, consent_id: str, state: str, qa: dict, error_code
     )
 
 
+def _mark_malware_disposition(table, job, target_state: str, malware_status: str) -> None:
+    """Persist a terminal malware disposition without downloading the object."""
+    try:
+        table.update_item(
+            Key={"pk": f"USER#{job.owner_id}", "sk": f"ASSET#{job.asset_id}"},
+            UpdateExpression="SET #state = :target, inspectionDispatchState = :blocked, malwareScanStatus = :status, updatedAt = :updated",
+            ConditionExpression="#state = :uploaded AND inspectionDispatchState = :queued",
+            ExpressionAttributeNames={"#state": "state"},
+            ExpressionAttributeValues={
+                ":uploaded": "UPLOADED",
+                ":queued": "QUEUED",
+                ":target": target_state,
+                ":blocked": "BLOCKED",
+                ":status": malware_status,
+                ":updated": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+
+
 def process_inspection_job(
     job,
     table,
@@ -235,8 +257,12 @@ def process_inspection_job(
     )
     if malware_state == MalwareScanState.PENDING:
         raise InspectionMalwareScanPending("The exact object version is awaiting a clean malware scan.")
-    if malware_state != MalwareScanState.CLEAN:
-        raise InspectionMalwareBlocked("The exact object version is quarantined or requires malware review.")
+    if malware_state == MalwareScanState.THREAT:
+        _mark_malware_disposition(table, job, "QUARANTINED", malware_state.value)
+        raise InspectionMalwareBlocked("The exact object version was flagged as malicious.")
+    if malware_state == MalwareScanState.MANUAL_REVIEW:
+        _mark_malware_disposition(table, job, "MALWARE_SCAN_REVIEW", malware_state.value)
+        raise InspectionMalwareBlocked("The exact object version requires malware scan review.")
     path = _read_versioned_object(s3, job, limits.max_file_bytes, temp_dir=temp_dir)
     try:
         try:
