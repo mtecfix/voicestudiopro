@@ -104,6 +104,42 @@ class PerUserStorageIsolationTests(unittest.TestCase):
         self.assertEqual(storage.completed, [])
         self.assertEqual(storage.deleted, [])
 
+    def test_corrupt_foreign_object_key_fails_closed_on_resume(self):
+        from unittest import mock
+        from fakes import ASSET, SESSION, FakeS3, FakeTable, event, records
+
+        items = records(user="user-A")
+        items[1]["objectKey"] = f"raw/user-B/{SESSION}/{ASSET}"
+        table = FakeTable(*items)
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            result = app.handler(event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/resume",
+                user="user-A",
+            ), None)
+        self.assertEqual(result["statusCode"], 500)
+        self.assertEqual(storage.presigned, [])
+        self.assertEqual(storage.aborted, [])
+
+    def test_corrupt_foreign_object_key_fails_closed_on_complete(self):
+        from unittest import mock
+        from fakes import ASSET, SESSION, FakeS3, FakeTable, event, records
+
+        items = records(user="user-A")
+        items[1]["objectKey"] = f"raw/user-B/{SESSION}/{ASSET}"
+        table = FakeTable(*items)
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            result = app.handler(event(
+                "POST /recording-sessions/{sessionId}/assets/{assetId}/complete",
+                user="user-A",
+                body={"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"'}]},
+            ), None)
+        self.assertEqual(result["statusCode"], 500)
+        self.assertEqual(storage.completed, [])
+        self.assertEqual(storage.deleted, [])
+        self.assertEqual(storage.aborted, [])
+
     def test_corrupt_foreign_object_key_fails_closed_before_s3(self):
         from unittest import mock
         from fakes import ASSET, SESSION, FakeS3, FakeTable, event, records
