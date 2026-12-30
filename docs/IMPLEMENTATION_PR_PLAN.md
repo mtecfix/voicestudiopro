@@ -27,6 +27,8 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#32](https://github.com/mtecfix/voicestudiopro/pull/32) | Reconcile exact-version media cleanup after consent revocation (Linear MET-98) | #31 | Full Application CI and Secret scan passed: cfn-lint, 130 backend tests, Docker smoke test and frontend E2E |
 | [#33](https://github.com/mtecfix/voicestudiopro/pull/33) | Add speech-presence, silence and clipping acoustic QA (Linear MET-99) | #32 | Full Application CI and Secret scan passed: cfn-lint, container VAD smoke test, 141 backend tests and frontend E2E |
 | [#34](https://github.com/mtecfix/voicestudiopro/pull/34) | Gate media inspection on exact-version GuardDuty malware scan results (Linear MET-100) | #33 | CI queued; fail-closed object-version tag gate, quarantine/manual-review states and worker defense-in-depth |
+| [#35](https://github.com/mtecfix/voicestudiopro/pull/35) | Make consent revocation idempotent under concurrent requests (Linear MET-101) | #34 | Secret scan passed; Application CI running |
+| [#36](https://github.com/mtecfix/voicestudiopro/pull/36) | Add consent/session-QA tenant isolation regression tests (Linear MET-102) | #35 | Application CI and Secret scan queued |
 
 ### Independent documentation PRs
 
@@ -34,7 +36,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 - [#19](https://github.com/mtecfix/voicestudiopro/pull/19) aligns the product overview with the accepted product scope.
 - [#26](https://github.com/mtecfix/voicestudiopro/pull/26) reconciles this implementation plan and the decoder runtime decision with current repository state.
 
-PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → #34. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
+PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → #34 → #35 → #36. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
 
 ## Tenant-isolation invariants and remaining checks
 
@@ -71,7 +73,7 @@ PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documenta
 
 The existing upload path checks object size, content type, metadata and a bounded 64-byte container signature. It does not decode media, malware-scan files or assess speech presence.
 
-PR #27 defines a strict, versioned SQS message contract and validates bucket, owner/session/asset IDs, canonical object key and object version fields. PR #28 adds a bounded shell-free FFprobe/FFmpeg local-file component with file-only protocols, stream/probe limits, duration/sample-rate/channel validation and a full decode pass. PR #29 adds the consent-aware worker core: owner/session/asset revalidation, persisted object-version matching, bounded download, revocation-safe transactional QA updates and idempotent SQS redelivery. PR #30 adds the encrypted queue/DLQ, exact-version producer and scheduled retry of pending dispatch. PR #31 packages the worker in a Lambda container, adds the SQS event source mapping and partial batch failures, and bounds worker resources; it remains a draft pending CI and FFmpeg license review. Recommended first worker implementation: an SQS-triggered Lambda container with a pinned, patched FFmpeg/ffprobe build, subject to workload benchmarks. Keep decoding out of the public API Lambda. The worker must:
+PR #27 defines a strict, versioned SQS message contract and validates bucket, owner/session/asset IDs, canonical object key and object version fields. PR #28 adds a bounded shell-free FFprobe/FFmpeg local-file component with file-only protocols, stream/probe limits, duration/sample-rate/channel validation and a full decode pass. PR #29 adds the consent-aware worker core: owner/session/asset revalidation, persisted object-version matching, bounded download, revocation-safe transactional QA updates and idempotent SQS redelivery. PR #30 adds the encrypted queue/DLQ, exact-version producer and scheduled retry of pending dispatch. PR #31 packages the worker in a Lambda container, adds the SQS event source mapping and partial batch failures, and bounds worker resources; full CI passed, but FFmpeg license review remains required before deployment. Recommended first worker implementation: an SQS-triggered Lambda container with a pinned, patched FFmpeg/ffprobe build, subject to workload benchmarks. Keep decoding out of the public API Lambda. The worker must:
 
 - Consume a durable, idempotent inspection job and validate the S3 object version and exact owner/session/asset mapping.
 - Re-check consent and current asset state before processing.
