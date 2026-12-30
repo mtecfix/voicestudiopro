@@ -59,6 +59,19 @@ class PerUserStorageIsolationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             app.reconcile_asset_object_key(asset)
 
+    def test_reconciliation_rejects_asset_sort_key_mismatch(self):
+        from fakes import ASSET, SESSION
+
+        asset = {
+            "pk": "USER#user-A",
+            "sk": "ASSET#another-asset",
+            "sessionId": SESSION,
+            "assetId": ASSET,
+            "objectKey": f"raw/user-A/{SESSION}/{ASSET}",
+        }
+        with self.assertRaises(RuntimeError):
+            app.reconcile_asset_object_key(asset)
+
     def test_account_cannot_cancel_another_accounts_asset(self):
         from unittest import mock
         from fakes import FakeS3, FakeTable, event, records
