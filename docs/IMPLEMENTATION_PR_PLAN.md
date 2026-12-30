@@ -18,14 +18,16 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#22](https://github.com/mtecfix/voicestudiopro/pull/22) | Require reconciliation asset sort key to match asset ID | #21 | After correcting a test fixture, full Application CI and secret scan passed |
 | [#23](https://github.com/mtecfix/voicestudiopro/pull/23) | Narrow API Lambda DynamoDB and S3 IAM actions | #22 | Included in the latest #24 branch CI; backend passed, frontend still running at last check |
 | [#24](https://github.com/mtecfix/voicestudiopro/pull/24) | Two-user test: foreign caller cannot create upload intent | #23 | Secret scan and backend passed; frontend/Playwright was still running at last check |
-| [#25](https://github.com/mtecfix/voicestudiopro/pull/25) | Add `cfn-lint template.yaml` to backend CI | #24 | CI pending |
+| [#25](https://github.com/mtecfix/voicestudiopro/pull/25) | Add `cfn-lint template.yaml` to backend CI | #24 | cfn-lint, backend tests and frontend build/unit/E2E passed |
+| [#27](https://github.com/mtecfix/voicestudiopro/pull/27) | Define strict versioned SQS media-inspection job contract | #25 | CI pending |
 
 ### Independent documentation PRs
 
 - [#18](https://github.com/mtecfix/voicestudiopro/pull/18) updates the README development handoff and current PR status.
 - [#19](https://github.com/mtecfix/voicestudiopro/pull/19) aligns the product overview with the accepted product scope.
+- [#26](https://github.com/mtecfix/voicestudiopro/pull/26) reconciles this implementation plan and the decoder runtime decision with current repository state.
 
-These are documentation-only drafts against `main`; neither is merged. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25. Do not merge a child before its base. Do not merge any PR without required review and explicit owner approval.
+PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
 
 ## Tenant-isolation invariants and remaining checks
 
@@ -62,7 +64,7 @@ These are documentation-only drafts against `main`; neither is merged. The activ
 
 The existing upload path checks object size, content type, metadata and a bounded 64-byte container signature. It does not decode media, malware-scan files or assess speech presence.
 
-Recommended first implementation: an SQS-triggered Lambda container with a pinned, patched FFmpeg/ffprobe build, subject to workload benchmarks. Keep decoding out of the public API Lambda. The worker must:
+PR #27 defines a strict, versioned SQS message contract and validates bucket, owner/session/asset IDs, canonical object key and object version fields. It is contract-only: no queue, worker or decoder is wired yet. Recommended first worker implementation: an SQS-triggered Lambda container with a pinned, patched FFmpeg/ffprobe build, subject to workload benchmarks. Keep decoding out of the public API Lambda. The worker must:
 
 - Consume a durable, idempotent inspection job and validate the S3 object version and exact owner/session/asset mapping.
 - Re-check consent and current asset state before processing.
