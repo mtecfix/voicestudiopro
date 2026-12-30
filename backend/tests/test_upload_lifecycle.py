@@ -117,7 +117,7 @@ class UploadLifecycleTests(unittest.TestCase):
 
     def test_resume_rejects_revoked_consent(self):
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
         self.assertEqual(self.call(RESUME)[0], 403)
         self.assertEqual(self.s3.presigned, [])
 
@@ -188,6 +188,9 @@ class UploadLifecycleTests(unittest.TestCase):
         self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")] = {
             "pk": "USER#user-1",
             "sk": "REVOCATION#44444444-4444-4444-4444-444444444444",
+            "entityType": "CONSENT_REVOCATION",
+            "consentId": "44444444-4444-4444-4444-444444444444",
+            "cleanupState": "REQUESTED",
         }
         self.queue.error = None
 
