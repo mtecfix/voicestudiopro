@@ -191,18 +191,21 @@ Resources:
       CodeUri: .
       Handler: backend.app.handler
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref MetadataTable
         - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+              Resource: !GetAtt MetadataTable.Arn
             - Effect: Allow
               Action:
                 - s3:AbortMultipartUpload
                 - s3:ListMultipartUploadParts
                 - s3:PutObject
-                # head_object (upload validation) requires read permission.
+                # head_object and bounded signature reads require object read permission.
                 - s3:GetObject
-                - s3:DeleteObject
-                - s3:DeleteObjectVersion
               Resource: !Sub '${MediaBucket.Arn}/raw/*'
       Events:
         CreateConsentRecord:

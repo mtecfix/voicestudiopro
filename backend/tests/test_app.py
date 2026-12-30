@@ -260,7 +260,8 @@ class ConsentEndpointTests(unittest.TestCase):
         asset = {
             "sessionId": session_id,
             "state": "UPLOADED",
-            "objectKey": "raw/user/session/asset",
+            "assetId": asset_id,
+            "objectKey": app.build_asset_object_key("test-user", session_id, asset_id),
             "uploadId": "already-completed-upload",
             "partCount": 1,
         }
@@ -297,7 +298,8 @@ class UploadCancellationTests(unittest.TestCase):
         session = {"consentId": str(uuid.uuid4())}
         asset = {
             "sessionId": session_id, "state": "UPLOAD_PENDING",
-            "objectKey": "raw/private/object", "uploadId": "private-upload-id",
+            "assetId": asset_id,
+            "objectKey": app.build_asset_object_key("test-user", session_id, asset_id), "uploadId": "private-upload-id",
         }
         with patch.object(app.table, "get_item", side_effect=[{"Item": session}, {"Item": asset}]), \
              patch.object(app.table, "update_item") as update, \
@@ -305,7 +307,7 @@ class UploadCancellationTests(unittest.TestCase):
             result = app.handler(self.event(session_id, asset_id), None)
         self.assertEqual(result["statusCode"], 200)
         self.assertEqual(json.loads(result["body"]), {"assetId": asset_id, "state": "CANCELED"})
-        abort.assert_called_once_with(Bucket=app.bucket, Key=asset["objectKey"], UploadId=asset["uploadId"])
+        abort.assert_called_once_with(Bucket=app.bucket, Key=app.build_asset_object_key("test-user", session_id, asset_id), UploadId=asset["uploadId"])
         self.assertEqual(update.call_count, 2)
         self.assertEqual(update.call_args_list[0].kwargs["ExpressionAttributeValues"][":canceling"], "CANCELING")
         self.assertEqual(update.call_args_list[1].kwargs["ExpressionAttributeValues"][":canceled"], "CANCELED")
