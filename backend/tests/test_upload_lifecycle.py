@@ -185,7 +185,7 @@ class UploadLifecycleTests(unittest.TestCase):
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "CANCELED")
-        self.assertEqual(self.s3.deleted, [("raw/key", "version-1")])
+        self.assertEqual(self.s3.deleted, [(self.table.items[KEY]["objectKey"], "version-1")])
 
     def test_transient_cancellation_abort_error_leaves_item_for_retry(self):
         self.table.items[KEY]["state"] = "CANCELING"
@@ -199,7 +199,7 @@ class UploadLifecycleTests(unittest.TestCase):
     def test_stale_completion_with_completed_object_is_recovered(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
-        self.s3.complete_multipart_upload(Bucket=app.bucket, Key="raw/key", UploadId="up-1",
+        self.s3.complete_multipart_upload(Bucket=app.bucket, Key=self.table.items[KEY]["objectKey"], UploadId="up-1",
                                           MultipartUpload={"Parts": []})
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
@@ -223,7 +223,7 @@ class UploadLifecycleTests(unittest.TestCase):
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "CONSENT_REVOKED")
-        self.assertEqual(self.s3.deleted, [("raw/key", "version-1")])
+        self.assertEqual(self.s3.deleted, [(self.table.items[KEY]["objectKey"], "version-1")])
 
     def test_transient_s3_head_error_leaves_completion_for_retry(self):
         self.table.items[KEY]["state"] = "COMPLETING"
