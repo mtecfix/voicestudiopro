@@ -187,6 +187,48 @@ class ConsentEndpointTests(unittest.TestCase):
         })
         self.assertEqual(get_item.call_count, 3)
 
+    def test_session_creation_cannot_use_another_users_consent(self):
+        from unittest.mock import patch
+        import uuid
+        consent_id = str(uuid.uuid4())
+        with patch.object(app.table, "get_item", return_value={}) as get_item, \
+             patch.object(app.table, "put_item") as put_item:
+            result = app.handler(self.event(
+                "POST /recording-sessions",
+                {
+                    "consentId": consent_id,
+                    "speakerType": "own_voice",
+                    "authorizationConfirmed": True,
+                },
+            ), None)
+        self.assertEqual(result["statusCode"], 403)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_NOT_VALID")
+        queried_keys = [call.kwargs["Key"] for call in get_item.call_args_list]
+        self.assertEqual(queried_keys, [
+            {"pk": "USER#test-user", "sk": f"CONSENT#{consent_id}"},
+            {"pk": "USER#test-user", "sk": f"REVOCATION#{consent_id}"},
+        ])
+        put_item.assert_not_called()
+
+    def test_session_qa_does_not_query_assets_for_another_users_session(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        with patch.object(app.table, "get_item", return_value={}) as get_item, \
+             patch.object(app.table, "query") as query:
+            result = app.handler(self.event(
+                "GET /recording-sessions/{sessionId}/qa",
+                {},
+                {"sessionId": session_id},
+                method="GET",
+            ), None)
+        self.assertEqual(result["statusCode"], 404)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "SESSION_NOT_FOUND")
+        self.assertEqual(get_item.call_args.kwargs["Key"], {
+            "pk": "USER#test-user", "sk": f"SESSION#{session_id}"
+        })
+        query.assert_not_called()
+
     def test_session_creation_rejects_missing_consent_record(self):
         from unittest.mock import patch
         import uuid
@@ -248,6 +290,60 @@ class ConsentEndpointTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 403)
         self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_REVOKED")
         create_upload.assert_not_called()
+
+    def test_session_qa_counts_media_qa_passed_as_completed_segment(self):
+        from unittest.mock import patch
+        import uuid
+        session_id = str(uuid.uuid4())
+        asset = {
+            "assetId": "asset-passed",
+            "sessionId": session_id,
+            "segmentId": "segment-01",
+            "state": "MEDIA_QA_PASSED",
+            "createdAt": "2026-12-30T12:00:00+00:00",
+        }
+        with patch.object(app.table, "get_item", return_value={"Item": {"state": "CREATED"}}), \
+             patch.object(app.table, "query", return_value={"Items": [asset]}):
+            result = app.handler(self.event(
+                "GET /recording-sessions/{sessionId}/qa",
+                {},
+                {"sessionId": session_id},
+                method="GET",
+            ), None)
+        payload = json.loads(result["body"])
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(payload["completedSegmentCount"], 1)
+        self.assertEqual(payload["coveragePercent"], 25)
+        self.assertEqual(payload["segments"][0], {
+            "segmentId": "segment-01", "state": "UPLOADED", "assetId": "asset-passed"
+        })
+
+    def test_session_qa_marks_failed_or_blocked_media_for_retake(self):
+        from unittest.mock import patch
+        import uuid
+        for asset_state in ("MEDIA_QA_FAILED", "QUARANTINED", "MALWARE_SCAN_REVIEW", "CONSENT_REVOKED"):
+            with self.subTest(asset_state=asset_state):
+                session_id = str(uuid.uuid4())
+                asset = {
+                    "assetId": f"asset-{asset_state.lower()}",
+                    "sessionId": session_id,
+                    "segmentId": "segment-01",
+                    "state": asset_state,
+                    "createdAt": "2026-12-30T12:00:00+00:00",
+                }
+                with patch.object(app.table, "get_item", return_value={"Item": {"state": "CREATED"}}), \
+                     patch.object(app.table, "query", return_value={"Items": [asset]}):
+                    result = app.handler(self.event(
+                        "GET /recording-sessions/{sessionId}/qa",
+                        {},
+                        {"sessionId": session_id},
+                        method="GET",
+                    ), None)
+                payload = json.loads(result["body"])
+                self.assertEqual(result["statusCode"], 200)
+                self.assertEqual(payload["status"], "RETAKE_REQUIRED")
+                self.assertEqual(payload["retakeSegmentIds"], ["segment-01"])
+                self.assertEqual(payload["segments"][0]["state"], "RETAKE_REQUIRED")
 
     def test_session_status_returns_only_safe_asset_metadata(self):
         from unittest.mock import patch
