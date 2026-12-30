@@ -318,7 +318,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
         self.table.items[KEY]["objectVersionId"] = "version-1"
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
 
         result = app.reconcile_handler({}, None)
 
@@ -332,7 +332,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.table.items[KEY]["state"] = "UPLOAD_PENDING"
         self.s3.object_exists = False
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
 
         result = app.reconcile_handler({}, None)
 
@@ -365,7 +365,7 @@ class UploadLifecycleTests(unittest.TestCase):
             "Metadata": {"session-id": SESSION, "asset-id": ASSET},
         }
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
 
         result = app.reconcile_handler({}, None)
 
@@ -379,7 +379,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
         self.table.items[KEY]["objectVersionId"] = "version-1"
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
         self.s3.errors["delete"] = ClientError("InternalError")
 
         first = app.reconcile_handler({}, None)
@@ -409,7 +409,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "CONSENT_REVOKED")
