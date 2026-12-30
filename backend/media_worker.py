@@ -96,9 +96,15 @@ def _authorize_job(table, job) -> tuple[dict, dict, dict]:
         or asset.get("sessionId") != job.session_id
         or asset.get("objectKey") != job.object_key
         or asset.get("objectVersionId") != job.version_id
-        or asset.get("state") != "UPLOADED"
     ):
-        raise InspectionAuthorizationError("Asset record does not match a processable upload.")
+        raise InspectionAuthorizationError("Asset record does not match the queued object version.")
+
+    # SQS is at-least-once. A redelivery after a successful terminal transition
+    # must be acknowledged without downloading or decoding the media again.
+    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED"}:
+        return asset, None, None
+    if asset.get("state") != "UPLOADED":
+        raise InspectionAuthorizationError("Asset record is not awaiting media inspection.")
 
     session = _get_item(table, job.owner_id, f"SESSION#{job.session_id}")
     if not session or session.get("sessionId") != job.session_id:
@@ -200,6 +206,8 @@ def process_inspection_job(
     if job.bucket != bucket_name:
         raise InspectionAuthorizationError("Job bucket does not match worker configuration.")
     asset, session, consent = _authorize_job(table, job)
+    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED"}:
+        return {"assetId": job.asset_id, "state": asset["state"], "idempotent": True, "errorCode": asset.get("mediaQaErrorCode")}
     path = _read_versioned_object(s3, job, limits.max_file_bytes, temp_dir=temp_dir)
     try:
         try:
