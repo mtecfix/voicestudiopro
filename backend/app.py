@@ -389,9 +389,10 @@ def reconcile_handler(event, context):
             values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
             update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
             if size is not None:
-                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size, objectVersionId = :version_id REMOVE expiresIn"
+                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size, objectVersionId = :version_id, inspectionDispatchState = :dispatch_pending REMOVE expiresIn"
                 values[":size"] = size
                 values[":version_id"] = version_id
+                values[":dispatch_pending"] = "PENDING"
             try:
                 table.update_item(
                     Key={"pk": asset["pk"], "sk": asset["sk"]},
