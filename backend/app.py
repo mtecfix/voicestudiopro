@@ -7,6 +7,10 @@ from datetime import datetime, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
+try:
+    from .media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
+except ImportError:  # direct module import in the unittest harness
+    from media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
 from botocore.config import Config
 
 dynamodb = boto3.resource("dynamodb")
@@ -186,6 +190,23 @@ def dispatch_pending_inspection(owner_id, session_id, asset):
         return "BLOCKED"
 
     object_key = owned_asset_object_key(owner_id, asset)
+    malware_state = get_versioned_malware_scan_state(s3, bucket, object_key, version_id)
+    if malware_state == MalwareScanState.PENDING:
+        return "SCAN_PENDING"
+    if malware_state in {MalwareScanState.THREAT, MalwareScanState.MANUAL_REVIEW}:
+        target_state = "QUARANTINED" if malware_state == MalwareScanState.THREAT else "MALWARE_SCAN_REVIEW"
+        table.update_item(
+            Key={"pk": f"USER#{owner_id}", "sk": f"ASSET#{asset['assetId']}"},
+            UpdateExpression="SET #state = :target_state, inspectionDispatchState = :blocked, malwareScanStatus = :malware_status, updatedAt = :updated",
+            ConditionExpression="#state = :uploaded AND inspectionDispatchState = :pending",
+            ExpressionAttributeNames={"#state": "state"},
+            ExpressionAttributeValues={
+                ":uploaded": "UPLOADED", ":pending": "PENDING",
+                ":target_state": target_state, ":blocked": "BLOCKED",
+                ":malware_status": malware_state.value, ":updated": now(),
+            },
+        )
+        return target_state
     enqueue_media_inspection(owner_id, session_id, asset["assetId"], object_key, version_id)
     mark_media_inspection_queued(owner_id, asset["assetId"], version_id)
     return "QUEUED"
