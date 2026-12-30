@@ -161,14 +161,42 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(len(self.s3.completed), 1)
         self.assertEqual(len(self.queue.messages), 1)
 
-    def test_repeated_complete_requeues_idempotently_without_completing_again(self):
+    def test_repeated_complete_does_not_requeue_already_dispatched_asset(self):
         self.assertEqual(self.call(COMPLETE)[0], 202)
         self.queue.messages.clear()
         status, payload = self.call(COMPLETE)
         self.assertEqual(status, 202)
         self.assertEqual(payload["state"], "INSPECTION_QUEUED")
         self.assertEqual(len(self.s3.completed), 1)
+        self.assertEqual(self.queue.messages, [])
+
+    def test_scheduled_reconciliation_retries_pending_inspection_dispatch(self):
+        self.queue.error = RuntimeError("temporary SQS failure")
+        self.assertEqual(self.call(COMPLETE)[0], 503)
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "PENDING")
+        self.queue.error = None
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "QUEUED")
         self.assertEqual(len(self.queue.messages), 1)
+
+    def test_scheduled_reconciliation_blocks_pending_dispatch_after_revocation(self):
+        self.queue.error = RuntimeError("temporary SQS failure")
+        self.assertEqual(self.call(COMPLETE)[0], 503)
+        self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")] = {
+            "pk": "USER#user-1",
+            "sk": "REVOCATION#44444444-4444-4444-4444-444444444444",
+        }
+        self.queue.error = None
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CONSENT_REVOKED")
+        self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "BLOCKED")
+        self.assertEqual(self.queue.messages, [])
 
     def test_missing_s3_version_is_rejected_without_enqueuing(self):
         self.s3.head_object = lambda **_: {
