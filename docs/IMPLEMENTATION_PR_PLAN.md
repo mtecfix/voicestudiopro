@@ -21,7 +21,8 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#25](https://github.com/mtecfix/voicestudiopro/pull/25) | Add `cfn-lint template.yaml` to backend CI | #24 | cfn-lint, backend tests and frontend build/unit/E2E passed |
 | [#27](https://github.com/mtecfix/voicestudiopro/pull/27) | Define strict versioned SQS media-inspection job contract (Linear MET-93) | #25 | Full Application CI and secret scan passed, including 94 backend tests and Playwright E2E |
 | [#28](https://github.com/mtecfix/voicestudiopro/pull/28) | Add bounded shell-free FFprobe/FFmpeg inspection component (Linear MET-94) | #27 | Full Application CI and Secret scan passed, including real synthetic-WAV integration test |
-| [#29](https://github.com/mtecfix/voicestudiopro/pull/29) | Add consent-aware versioned SQS media-inspection worker core (Linear MET-95) | #28 | CI running; tests cover tenant/consent/version checks, revocation race and duplicate delivery |
+| [#29](https://github.com/mtecfix/voicestudiopro/pull/29) | Add consent-aware versioned SQS media-inspection worker core (Linear MET-95) | #28 | Full Application CI and Secret scan passed after fixture corrections |
+| [#30](https://github.com/mtecfix/voicestudiopro/pull/30) | Persist S3 object version and enqueue media inspection (Linear MET-96) | #29 | CI pending; includes cfn-lint, queue/DLQ, exact-version dispatch and retry tests |
 
 ### Independent documentation PRs
 
@@ -29,7 +30,7 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 - [#19](https://github.com/mtecfix/voicestudiopro/pull/19) aligns the product overview with the accepted product scope.
 - [#26](https://github.com/mtecfix/voicestudiopro/pull/26) reconciles this implementation plan and the decoder runtime decision with current repository state.
 
-PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
+PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
 
 ## Tenant-isolation invariants and remaining checks
 
