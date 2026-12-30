@@ -338,7 +338,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(result, "QUARANTINED")
         self.assertEqual(self.state(), "QUARANTINED")
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "BLOCKED")
-        self.assertEqual(self.table.items[KEY]["malwareScanStatus"], "THREAT_FOUND")
+        self.assertEqual(self.table.items[KEY]["malwareScanStatus"], "THREAT")
         self.assertEqual(self.queue.messages, [])
 
     def test_inspection_dispatch_sends_unsupported_scan_result_to_manual_review(self):
