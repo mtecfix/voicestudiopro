@@ -40,13 +40,19 @@ class FakeTable:
         if not item or item["state"] != expected:
             raise ClientError("ConditionalCheckFailedException")
         item["state"] = ExpressionAttributeValues.get(":target", ExpressionAttributeValues.get(":state",
-                            ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":canceling", ExpressionAttributeValues.get(":completing", item["state"])))))
+                            ExpressionAttributeValues.get(":revoked", ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":canceling", ExpressionAttributeValues.get(":completing", item["state"]))))))
         if ":updated" in ExpressionAttributeValues:
             item["updatedAt"] = ExpressionAttributeValues[":updated"]
         if ":size" in ExpressionAttributeValues:
             item["actualSizeBytes"] = ExpressionAttributeValues[":size"]
         if ":version_id" in ExpressionAttributeValues:
             item["objectVersionId"] = ExpressionAttributeValues[":version_id"]
+        if ":dispatch_pending" in ExpressionAttributeValues:
+            item["inspectionDispatchState"] = ExpressionAttributeValues[":dispatch_pending"]
+        if ":queued" in ExpressionAttributeValues:
+            item["inspectionDispatchState"] = ExpressionAttributeValues[":queued"]
+        if ":blocked" in ExpressionAttributeValues:
+            item["inspectionDispatchState"] = ExpressionAttributeValues[":blocked"]
         if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
             item.pop("expiresIn", None)
 
