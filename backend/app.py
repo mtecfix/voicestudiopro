@@ -536,14 +536,22 @@ def handler(event, context):
                 return response(404, {"error": {"code": "CONSENT_NOT_FOUND", "message": "Consent record was not found."}})
             existing_revocation = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"}, ConsistentRead=True).get("Item")
             if existing_revocation:
-                return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": existing_revocation["revokedAt"]})
+                return response(200, {
+                    "consentId": consent_id,
+                    "state": "REVOKED",
+                    "revokedAt": existing_revocation["revokedAt"],
+                    "cleanupState": existing_revocation.get("cleanupState", "REQUESTED"),
+                })
             revoked_at = now()
             table.put_item(Item={
                 "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
                 "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
-                "revokedAt": revoked_at,
+                "revokedAt": revoked_at, "cleanupState": "REQUESTED",
             }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
-            return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": revoked_at})
+            return response(200, {
+                "consentId": consent_id, "state": "REVOKED",
+                "revokedAt": revoked_at, "cleanupState": "REQUESTED",
+            })
 
         if method == "POST" and route == "POST /recording-sessions":
             body = parse_body(event)
