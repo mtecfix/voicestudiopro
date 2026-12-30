@@ -13,13 +13,29 @@ PARTS = {"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"
 KEY = ("USER#user-1", f"ASSET#{ASSET}")
 
 
+class FakeQueue:
+    def __init__(self):
+        self.messages = []
+        self.error = None
+
+    def send_message(self, **kwargs):
+        if self.error:
+            raise self.error
+        self.messages.append(kwargs)
+        return {"MessageId": f"message-{len(self.messages)}"}
+
+
 class UploadLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.table, self.s3 = FakeTable(*records()), FakeS3()
-        for name, fake in (("table", self.table), ("s3", self.s3)):
+        self.queue = FakeQueue()
+        for name, fake in (("table", self.table), ("s3", self.s3), ("sqs", self.queue)):
             patcher = mock.patch.object(app, name, fake)
             patcher.start()
             self.addCleanup(patcher.stop)
+        queue_patcher = mock.patch.object(app, "inspection_queue_url", "https://sqs.example.test/inspection")
+        queue_patcher.start()
+        self.addCleanup(queue_patcher.stop)
 
     def call(self, route, **kwargs):
         if route == COMPLETE:
@@ -106,11 +122,57 @@ class UploadLifecycleTests(unittest.TestCase):
     def test_completion_uses_s3_etags_not_client_supplied_values(self):
         forged = {"parts": [{"partNumber": 1, "etag": '"forged-client-etag"'}]}
         status, payload = self.call(COMPLETE, body=forged)
-        self.assertEqual(status, 200)
-        self.assertEqual(payload["state"], "UPLOADED")
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["state"], "INSPECTION_QUEUED")
         self.assertEqual(self.s3.completed_parts, [[{
             "PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"'
         }]])
+        self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
+        self.assertEqual(self.s3.last_get_version, "version-1")
+        self.assertEqual(len(self.queue.messages), 1)
+        queued = json.loads(self.queue.messages[0]["MessageBody"])
+        self.assertEqual(queued["ownerId"], "user-1")
+        self.assertEqual(queued["sessionId"], self.table.items[KEY]["sessionId"])
+        self.assertEqual(queued["assetId"], ASSET)
+        self.assertEqual(queued["objectKey"], self.table.items[KEY]["objectKey"])
+        self.assertEqual(queued["versionId"], "version-1")
+
+    def test_queue_failure_keeps_persisted_version_and_retry_requeues_without_recompletion(self):
+        self.queue.error = RuntimeError("temporary SQS failure")
+        status, payload = self.call(COMPLETE)
+        self.assertEqual(status, 503)
+        self.assertEqual(payload["error"]["code"], "INSPECTION_ENQUEUE_FAILED")
+        self.assertEqual(self.state(), "UPLOADED")
+        self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
+        self.assertEqual(len(self.s3.completed), 1)
+
+        self.queue.error = None
+        status, payload = self.call(COMPLETE)
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["state"], "INSPECTION_QUEUED")
+        self.assertEqual(len(self.s3.completed), 1)
+        self.assertEqual(len(self.queue.messages), 1)
+
+    def test_repeated_complete_requeues_idempotently_without_completing_again(self):
+        self.assertEqual(self.call(COMPLETE)[0], 202)
+        self.queue.messages.clear()
+        status, payload = self.call(COMPLETE)
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["state"], "INSPECTION_QUEUED")
+        self.assertEqual(len(self.s3.completed), 1)
+        self.assertEqual(len(self.queue.messages), 1)
+
+    def test_missing_s3_version_is_rejected_without_enqueuing(self):
+        self.s3.head_object = lambda **_: {
+            "ContentLength": 4096,
+            "ContentType": "audio/webm",
+            "Metadata": {"session-id": self.table.items[KEY]["sessionId"], "asset-id": ASSET},
+        }
+        status, payload = self.call(COMPLETE)
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"]["code"], "MEDIA_VERSION_MISSING")
+        self.assertEqual(self.state(), "REJECTED_METADATA")
+        self.assertEqual(self.queue.messages, [])
 
     def test_completion_rejects_missing_s3_parts_without_completing(self):
         self.s3.parts = []
