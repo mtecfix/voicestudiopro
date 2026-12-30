@@ -298,7 +298,7 @@ def reconcile_handler(event, context):
         # The table is already scanned for stale uploads. Include all asset
         # records so consent revocation can clean up old and terminal uploads.
         "FilterExpression": Attr("entityType").eq("ASSET"),
-        "ProjectionExpression": "pk, sk, assetId, sessionId, objectKey, objectVersionId, inspectionDispatchState, consentCleanupState, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
+        "ProjectionExpression": "pk, sk, entityType, assetId, sessionId, objectKey, objectVersionId, inspectionDispatchState, consentCleanupState, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
         "ExpressionAttributeNames": {"#state": "state"},
     }
     examined = 0
