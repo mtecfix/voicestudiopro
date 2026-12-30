@@ -50,6 +50,7 @@ class PerUserStorageIsolationTests(unittest.TestCase):
     def test_background_key_owner_comes_from_partition_key(self):
         asset = {
             "pk": "USER#user-A",
+            "sk": "ASSET#22222222-2222-4222-8222-222222222222",
             "sessionId": "11111111-1111-4111-8111-111111111111",
             "assetId": "22222222-2222-4222-8222-222222222222",
             "objectKey": "raw/user-A/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222",
@@ -58,6 +59,38 @@ class PerUserStorageIsolationTests(unittest.TestCase):
         asset["objectKey"] = asset["objectKey"].replace("user-A", "user-B")
         with self.assertRaises(RuntimeError):
             app.reconcile_asset_object_key(asset)
+
+    def test_reconciliation_rejects_asset_sort_key_mismatch(self):
+        from fakes import ASSET, SESSION
+
+        asset = {
+            "pk": "USER#user-A",
+            "sk": "ASSET#another-asset",
+            "sessionId": SESSION,
+            "assetId": ASSET,
+            "objectKey": f"raw/user-A/{SESSION}/{ASSET}",
+        }
+        with self.assertRaises(RuntimeError):
+            app.reconcile_asset_object_key(asset)
+
+    def test_reconciliation_fails_closed_before_s3_for_sort_key_mismatch(self):
+        from unittest import mock
+        from fakes import ASSET, SESSION, FakeS3, FakeTable, records
+
+        items = records(user="user-A")
+        items[1]["sk"] = "ASSET#different-asset"
+        items[1]["state"] = "COMPLETING"
+        items[1]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        table = FakeTable(*items)
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            with mock.patch.object(storage, "list_objects_v2", wraps=storage.list_objects_v2) as listing:
+                result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["failed"], 1)
+        listing.assert_not_called()
+        self.assertEqual(storage.aborted, [])
+        self.assertEqual(storage.deleted, [])
 
     def test_account_cannot_cancel_another_accounts_asset(self):
         from unittest import mock

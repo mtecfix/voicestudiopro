@@ -60,6 +60,9 @@ def reconcile_asset_object_key(asset):
     if not isinstance(pk, str) or not pk.startswith("USER#"):
         raise RuntimeError("Stored asset owner partition is invalid.")
     owner_id = pk[len("USER#"):]
+    asset_id = asset.get("assetId")
+    if not isinstance(asset_id, str) or asset.get("sk") != f"ASSET#{asset_id}":
+        raise RuntimeError("Stored asset sort key does not match its asset identifier.")
     return owned_asset_object_key(owner_id, asset)
 
 
