@@ -156,6 +156,7 @@ def inspect_audio_file(
         "-max_alloc", "33554432",
         "-probesize", "5000000",
         "-analyzeduration", "5000000",
+        "-max_probe_packets", "1000",
         "-max_streams", str(limits.max_streams),
         "-protocol_whitelist", "file",
     ]
@@ -173,7 +174,7 @@ def inspect_audio_file(
     inspection = _parse_probe_output(output, file_size, limits)
 
     decode_command = [
-        ffmpeg_path, "-nostdin", "-v", "error", "-xerror", *input_limits,
+        ffmpeg_path, "-nostdin", "-v", "error", "-xerror", "-threads", "1", *input_limits,
         "-i", str(path),
         "-map", "0:a:0", "-vn", "-sn", "-dn",
         "-f", "null", "-",
