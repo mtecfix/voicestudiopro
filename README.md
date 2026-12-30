@@ -48,6 +48,7 @@ Current open draft PRs:
 - [PR #24 — Reject cross-user upload intent creation](https://github.com/mtecfix/voicestudiopro/pull/24): adds a two-user test proving a foreign caller cannot start an S3 multipart upload against another user's session; CI is pending.
 - [PR #25 — Validate the SAM template in CI](https://github.com/mtecfix/voicestudiopro/pull/25): adds `cfn-lint template.yaml` to backend CI; cfn-lint, backend tests and frontend build/unit tests passed, with Playwright E2E still running at the last check.
 - [PR #26 — Reconcile the implementation PR plan and decoder gates](https://github.com/mtecfix/voicestudiopro/pull/26): updates the stale PR sequence and clarifies decoder runtime assumptions and deployment gates.
+- [PR #27 — Define the media-inspection job contract](https://github.com/mtecfix/voicestudiopro/pull/27): adds strict, versioned queue-message validation and synthetic tests; it does not yet deploy a worker or decode media.
 
 The storage-isolation/security chain is #15 → #16 → #17 → #20 → #21 → #22 → #23. PRs #18 and #19 are independent documentation drafts. All remain unmerged and require review; passing CI does not replace security review or AWS integration validation.
 
