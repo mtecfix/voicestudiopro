@@ -5,6 +5,7 @@ from array import array
 from pathlib import Path
 from unittest import mock
 
+import fakes  # Adds backend/ to sys.path for the repository's unittest harness.
 from media_acoustic_qa import AcousticQaError, AcousticQaThresholds, inspect_acoustic_quality
 from media_decoder import DecoderLimits
 
