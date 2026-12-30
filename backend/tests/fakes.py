@@ -36,15 +36,24 @@ class FakeTable:
             if error:
                 raise error
         item = self.items.get((Key["pk"], Key["sk"]))
-        expected = ExpressionAttributeValues[ConditionExpression.split("= ")[1]]
+        expected_name = ConditionExpression.split("= ", 1)[1].split()[0]
+        expected = ExpressionAttributeValues[expected_name]
         if not item or item["state"] != expected:
             raise ClientError("ConditionalCheckFailedException")
         item["state"] = ExpressionAttributeValues.get(":target", ExpressionAttributeValues.get(":state",
-                            ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":canceling", ExpressionAttributeValues.get(":completing", item["state"])))))
+                            ExpressionAttributeValues.get(":revoked", ExpressionAttributeValues.get(":canceled", ExpressionAttributeValues.get(":canceling", ExpressionAttributeValues.get(":completing", item["state"]))))))
         if ":updated" in ExpressionAttributeValues:
             item["updatedAt"] = ExpressionAttributeValues[":updated"]
         if ":size" in ExpressionAttributeValues:
             item["actualSizeBytes"] = ExpressionAttributeValues[":size"]
+        if ":version_id" in ExpressionAttributeValues:
+            item["objectVersionId"] = ExpressionAttributeValues[":version_id"]
+        if ":dispatch_pending" in ExpressionAttributeValues:
+            item["inspectionDispatchState"] = ExpressionAttributeValues[":dispatch_pending"]
+        if ":queued" in ExpressionAttributeValues:
+            item["inspectionDispatchState"] = ExpressionAttributeValues[":queued"]
+        if ":blocked" in ExpressionAttributeValues:
+            item["inspectionDispatchState"] = ExpressionAttributeValues[":blocked"]
         if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
             item.pop("expiresIn", None)
 
@@ -121,6 +130,7 @@ class FakeS3:
     def get_object(self, **kwargs):
         self._maybe_fail("get")
         self.last_get_range = kwargs.get("Range")
+        self.last_get_version = kwargs.get("VersionId")
         return {"Body": FakeBody(self.media_header)}
 
 
