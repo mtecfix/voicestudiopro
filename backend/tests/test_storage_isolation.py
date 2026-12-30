@@ -72,6 +72,25 @@ class PerUserStorageIsolationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             app.reconcile_asset_object_key(asset)
 
+    def test_reconciliation_fails_closed_before_s3_for_sort_key_mismatch(self):
+        from unittest import mock
+        from fakes import ASSET, SESSION, FakeS3, FakeTable, records
+
+        items = records(user="user-A")
+        items[1]["sk"] = "ASSET#different-asset"
+        items[1]["state"] = "COMPLETING"
+        items[1]["updatedAt"] = "2020-01-01T00:00:00+00:00"
+        table = FakeTable(*items)
+        storage = FakeS3()
+        with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
+            with mock.patch.object(storage, "list_objects_v2", wraps=storage.list_objects_v2) as listing:
+                result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["failed"], 1)
+        listing.assert_not_called()
+        self.assertEqual(storage.aborted, [])
+        self.assertEqual(storage.deleted, [])
+
     def test_account_cannot_cancel_another_accounts_asset(self):
         from unittest import mock
         from fakes import FakeS3, FakeTable, event, records
