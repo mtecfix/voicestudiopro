@@ -1007,6 +1007,12 @@ def handler(event, context):
                     return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
                 if dispatch_state == "BLOCKED":
                     return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "Recording consent is no longer active."}})
+                if dispatch_state == "SCAN_PENDING":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_PENDING", "versionId": asset["objectVersionId"]})
+                if dispatch_state == "QUARANTINED":
+                    return response(202, {"assetId": asset_id, "state": "QUARANTINED", "versionId": asset["objectVersionId"]})
+                if dispatch_state == "MALWARE_SCAN_REVIEW":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_REVIEW", "versionId": asset["objectVersionId"]})
                 return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "versionId": asset["objectVersionId"]})
             if asset.get("state") != "UPLOAD_PENDING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
