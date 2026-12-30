@@ -11,6 +11,7 @@ from media_decoder import DecoderLimits, MediaDecodeError, MediaInspection
 from media_inspection import parse_inspection_job
 from media_worker import (
     InspectionAuthorizationError,
+    InspectionConsentRevoked,
     InspectionObjectError,
     handle_sqs_event,
     process_inspection_job,
@@ -199,6 +200,28 @@ class MediaWorkerTests(unittest.TestCase):
         with self.assertRaises(InspectionAuthorizationError):
             process_inspection_job(make_job(), table, s3, BUCKET, LIMITS, decoder=good_decoder)
         self.assertEqual(s3.calls, [])
+
+    def test_revoked_consent_job_is_acknowledged_without_download_or_decode(self):
+        table = make_table()
+        table.items[(f"USER#{OWNER}", f"REVOCATION#{CONSENT}")] = {
+            "pk": f"USER#{OWNER}", "sk": f"REVOCATION#{CONSENT}"
+        }
+        s3 = FakeS3()
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        record = {
+            "messageId": "revoked-message",
+            "body": json.dumps({
+                "schemaVersion": 1, "eventId": "event-123", "ownerId": OWNER,
+                "sessionId": SESSION, "assetId": ASSET, "bucket": BUCKET,
+                "objectKey": KEY, "versionId": VERSION,
+            }),
+        }
+        result = handle_sqs_event(
+            {"Records": [record]}, table, s3, BUCKET, LIMITS, decoder=decoder
+        )
+        self.assertEqual(result, {"batchItemFailures": []})
+        self.assertEqual(s3.calls, [])
+        decoder.assert_not_called()
 
     def test_rejects_revocation_before_download(self):
         table = make_table()
