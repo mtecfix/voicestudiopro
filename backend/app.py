@@ -762,21 +762,25 @@ def handler(event, context):
                     by_segment[segment_id],
                     key=lambda item: (item.get("createdAt") or "", item.get("assetId") or ""),
                 )
-                uploaded = [item for item in segment_assets if item.get("state") in COMPLETED_ASSET_STATES]
-                pending_assets = [item for item in segment_assets if item.get("state") in PENDING_ASSET_STATES]
-                rejected_assets = [item for item in segment_assets if item.get("state") in RETAKE_ASSET_STATES]
-                if uploaded:
+                completed_assets = [item for item in segment_assets if item.get("state") in COMPLETED_ASSET_STATES]
+                latest_asset = segment_assets[-1] if segment_assets else None
+                latest_state = latest_asset.get("state") if latest_asset else None
+
+                # A retake supersedes an older successful attempt while it is
+                # pending or if it fails. Only the latest attempt determines
+                # the segment's current completeness.
+                if latest_state in COMPLETED_ASSET_STATES:
                     completed_count += 1
-                    chosen = uploaded[-1]
+                    chosen = latest_asset
                     segment_state = "UPLOADED"
-                    if len(uploaded) > 1:
+                    if len(completed_assets) > 1:
                         duplicates.append(segment_id)
-                elif pending_assets:
-                    chosen = pending_assets[-1]
+                elif latest_state in PENDING_ASSET_STATES:
+                    chosen = latest_asset
                     segment_state = "PENDING"
                     pending.append(segment_id)
-                elif rejected_assets:
-                    chosen = rejected_assets[-1]
+                elif latest_state in RETAKE_ASSET_STATES:
+                    chosen = latest_asset
                     segment_state = "RETAKE_REQUIRED"
                     retake.append(segment_id)
                 else:
