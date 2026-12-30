@@ -2,7 +2,7 @@
 
 **Status:** pinned for CI/runtime-image evaluation; legal and security review required before distribution or deployment.
 
-- Distributor: BtbN FFmpeg Builds.
+- Distributor: FFmpeg-Builds project (formerly BtbN FFmpeg Builds).
 - Release tag: `autobuild-2026-12-30-12-43`.
 - Build identifier: `N-131207-gda8c815cd5`.
 - Selected artifact: `ffmpeg-N-131207-gda8c815cd5-linux64-lgpl.tar.xz`.
