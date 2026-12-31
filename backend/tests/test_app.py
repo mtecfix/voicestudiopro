@@ -136,6 +136,57 @@ class ConsentEndpointTests(unittest.TestCase):
         self.assertEqual(item["pk"], "USER#test-user")
         self.assertEqual(item["purposes"], ["recording_capture"])
 
+    def test_revoke_foreign_users_consent_is_not_found(self):
+        from unittest.mock import patch
+        import uuid
+        consent_id = str(uuid.uuid4())
+        with patch.object(app.table, "get_item", return_value={}) as get_item, \
+             patch.object(app.table, "put_item") as put_item:
+            result = app.handler(self.event(
+                "POST /consent-records/{consentId}/revoke",
+                {},
+                {"consentId": consent_id},
+            ), None)
+        self.assertEqual(result["statusCode"], 404)
+        self.assertEqual(json.loads(result["body"])["error"]["code"], "CONSENT_NOT_FOUND")
+        self.assertEqual(get_item.call_args.kwargs["Key"], {
+            "pk": "USER#test-user", "sk": f"CONSENT#{consent_id}"
+        })
+        put_item.assert_not_called()
+
+    def test_concurrent_duplicate_revocation_returns_existing_revocation(self):
+        from unittest.mock import patch
+        from botocore.exceptions import ClientError
+        import uuid
+        consent_id = str(uuid.uuid4())
+        existing = {
+            "consentId": consent_id,
+            "revokedAt": "2026-12-30T12:00:00+00:00",
+            "cleanupState": "REQUESTED",
+        }
+        conditional_failure = ClientError(
+            {"Error": {"Code": "ConditionalCheckFailedException", "Message": "already exists"}},
+            "PutItem",
+        )
+        with patch.object(app.table, "get_item", side_effect=[
+            {"Item": {"consentId": consent_id}},
+            {},
+            {"Item": existing},
+        ]) as get_item, patch.object(app.table, "put_item", side_effect=conditional_failure):
+            result = app.handler(self.event(
+                "POST /consent-records/{consentId}/revoke",
+                {},
+                {"consentId": consent_id},
+            ), None)
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"]), {
+            "consentId": consent_id,
+            "state": "REVOKED",
+            "revokedAt": existing["revokedAt"],
+            "cleanupState": "REQUESTED",
+        })
+        self.assertEqual(get_item.call_count, 3)
+
     def test_session_creation_rejects_missing_consent_record(self):
         from unittest.mock import patch
         import uuid

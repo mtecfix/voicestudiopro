@@ -612,11 +612,30 @@ def handler(event, context):
                     "cleanupState": existing_revocation.get("cleanupState", "REQUESTED"),
                 })
             revoked_at = now()
-            table.put_item(Item={
-                "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
-                "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
-                "revokedAt": revoked_at, "cleanupState": "REQUESTED",
-            }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            try:
+                table.put_item(Item={
+                    "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
+                    "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
+                    "revokedAt": revoked_at, "cleanupState": "REQUESTED",
+                }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            except Exception as exc:
+                # Two concurrent revocation requests can both observe no record.
+                # The conditional put is the arbiter; the loser returns the
+                # winner's durable revocation rather than surfacing a 500.
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+                existing_revocation = table.get_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"},
+                    ConsistentRead=True,
+                ).get("Item")
+                if not existing_revocation:
+                    raise
+                return response(200, {
+                    "consentId": consent_id,
+                    "state": "REVOKED",
+                    "revokedAt": existing_revocation["revokedAt"],
+                    "cleanupState": existing_revocation.get("cleanupState", "REQUESTED"),
+                })
             return response(200, {
                 "consentId": consent_id, "state": "REVOKED",
                 "revokedAt": revoked_at, "cleanupState": "REQUESTED",
