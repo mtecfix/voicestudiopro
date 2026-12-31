@@ -581,6 +581,19 @@ class UploadLifecycleTests(unittest.TestCase):
             ["delete-marker-1", "version-1", "version-2"],
         )
 
+    def test_transient_delete_error_is_not_converted_to_manual_review_success(self):
+        asset = self.table.items[KEY]
+        asset["state"] = "MEDIA_QA_PASSED"
+        asset["objectVersionId"] = "version-1"
+        session = self.table.items[("USER#user-1", f"SESSION#{SESSION}")]
+        self.s3.errors["delete"] = ClientError("InternalError")
+
+        with self.assertRaises(ClientError):
+            app.cleanup_revoked_asset(asset, session)
+
+        self.assertNotEqual(asset.get("consentCleanupState"), "COMPLETE")
+        self.assertEqual(self.s3.deleted, [])
+
     def test_revocation_cleanup_retries_s3_delete_failure(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
         self.table.items[KEY]["objectVersionId"] = "version-1"
