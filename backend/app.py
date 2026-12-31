@@ -1103,6 +1103,9 @@ def handler(event, context):
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             actual_size = sum(int(part.get("Size", 0)) for part in uploaded_parts)
             if actual_size < 1 or actual_size != int(asset["expectedSizeBytes"]) or actual_size > MAX_BYTES:
+                s3.abort_multipart_upload(
+                    Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"]
+                )
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                     UpdateExpression="SET #state = :state, updatedAt = :updated",
