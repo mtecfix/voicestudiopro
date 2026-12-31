@@ -24,6 +24,7 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("- s3:ListBucketVersions", TEMPLATE)
         self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
         reconciliation_policy = TEMPLATE.split("  UploadReconciliationFunction:", 1)[1].split("  RecordingApiFunction:", 1)[0]
+        self.assertNotIn("- s3:DeleteObject\n", reconciliation_policy)
         self.assertNotIn("s3:GetObject", reconciliation_policy)
         self.assertNotIn("s3:GetObjectVersion", reconciliation_policy)
         self.assertIn("- s3:GetObjectVersionTagging", reconciliation_policy)
