@@ -542,6 +542,45 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.table.items[revocation_key]["cleanupState"], "MANUAL_REVIEW")
         self.assertEqual(self.s3.deleted, [])
 
+    def test_consent_cleanup_deletes_all_exact_versions_and_delete_markers(self):
+        key = self.table.items[KEY]["objectKey"]
+        entries = [
+            {"Key": key, "VersionId": "version-2", "Size": 4096, "IsLatest": True},
+            {"Key": key + "-collision", "VersionId": "collision", "Size": 1, "IsLatest": True},
+            {"Key": key, "VersionId": "version-1", "Size": 4096, "IsLatest": False},
+            {"Key": key, "VersionId": "delete-marker-1", "IsLatest": False},
+        ]
+
+        def listing(**kwargs):
+            marker = kwargs.get("VersionIdMarker")
+            if marker is None:
+                page_entries = entries[:2]
+                next_marker = "older"
+            else:
+                page_entries = entries[2:]
+                next_marker = None
+            page_entries = [
+                item for item in page_entries
+                if (item["Key"], item["VersionId"]) not in self.s3.deleted
+            ]
+            versions = [item for item in page_entries if item["VersionId"] != "delete-marker-1"]
+            markers = [item for item in page_entries if item["VersionId"] == "delete-marker-1"]
+            return {
+                "Versions": versions,
+                "DeleteMarkers": markers,
+                "IsTruncated": next_marker is not None,
+                **({"NextKeyMarker": key, "NextVersionIdMarker": next_marker} if next_marker else {}),
+            }
+
+        self.s3.list_object_versions = listing
+        deleted = app.delete_all_exact_object_versions(key)
+
+        self.assertEqual(deleted, 3)
+        self.assertEqual(
+            sorted(version for _, version in self.s3.deleted),
+            ["delete-marker-1", "version-1", "version-2"],
+        )
+
     def test_revocation_cleanup_retries_s3_delete_failure(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
         self.table.items[KEY]["objectVersionId"] = "version-1"
