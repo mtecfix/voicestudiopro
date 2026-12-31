@@ -134,8 +134,9 @@ Never commit voice recordings, transcripts, consent documents, credentials, actu
 
 - **PR #43**: post-scan-only media reads. This is the base for the current reconciliation work.
 - **PR #48**: rebased exact-version reconciliation. It removes reconciler raw-object reads, uses exact-key S3 version listings, and deletes every exact-key version and delete marker during consent cleanup. Its first backend CI run exposed one retry-semantics regression in `test_revocation_cleanup_retries_s3_delete_failure`. The implementation was corrected in commit `54ef1a95b4d954763dc04f1aab14bd1646a9e85b`: malformed/ambiguous version state is marked MANUAL_REVIEW, while transient AWS failures propagate so the scheduled reconciler can retry. A fresh CI run on that commit is still required.
-- **PR #49**: operating-cost guardrails, currently based on an earlier PR #48 head. Rebase/refresh it before treating it as mergeable or validated.
-- **PR #47**: indexed reconciliation design. The design is now included in this branch as `docs/INDEXED_RECONCILIATION_DESIGN.md`.
+- **PR #50**: current handoff, indexed reconciliation design, and operating-cost guardrails. This supersedes the stale cost-only PR #49 branch.
+- **PR #51**: focused regression test for retrying transient S3 deletion failures. Its CI result has not yet been observed.
+- **PR #47**: original indexed reconciliation design proposal; its design is included in PR #50 as `docs/INDEXED_RECONCILIATION_DESIGN.md`.
 
 ### Next engineering sequence
 
