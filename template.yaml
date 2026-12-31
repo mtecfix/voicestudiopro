@@ -243,9 +243,7 @@ Resources:
                 - s3:AbortMultipartUpload
                 - s3:ListMultipartUploadParts
                 - s3:PutObject
-                # head_object and bounded signature reads require object read permission.
-                - s3:GetObject
-                - s3:GetObjectVersion
+                # Raw object reads are reserved for the post-scan inspection worker.
                 - s3:GetObjectVersionTagging
               Resource: !Sub '${MediaBucket.Arn}/raw/*'
       Events:
