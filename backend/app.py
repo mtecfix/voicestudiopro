@@ -237,25 +237,125 @@ def read_media_header(object_key, version_id=None):
 
 
 
+def cleanup_revoked_asset(asset, session):
+    """Abort multipart work and delete only a verified S3 object version."""
+    object_key = reconcile_asset_object_key(asset)
+    state = asset.get("state")
+    if asset.get("uploadId") and state in {"UPLOAD_PENDING", "COMPLETING", "CANCELING"}:
+        try:
+            s3.abort_multipart_upload(
+                Bucket=bucket, Key=object_key, UploadId=asset["uploadId"]
+            )
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
+                raise
+
+    version_id = asset.get("objectVersionId")
+    object_exists = False
+    if not version_id:
+        try:
+            head = s3.head_object(Bucket=bucket, Key=object_key)
+            object_exists = True
+            version_id = head.get("VersionId")
+        except Exception as exc:
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+            status = getattr(exc, "response", {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code not in {"404", "NoSuchKey", "NotFound"} and status != 404:
+                raise
+
+    cleanup_state = "COMPLETE"
+    if version_id:
+        if not isinstance(version_id, str) or version_id == "null" or len(version_id) > 1024:
+            cleanup_state = "MANUAL_REVIEW"
+        else:
+            s3.delete_object(Bucket=bucket, Key=object_key, VersionId=version_id)
+    elif object_exists:
+        # Never issue an unversioned delete in a versioned bucket: that would
+        # create a delete marker while retaining the underlying audio version.
+        cleanup_state = "MANUAL_REVIEW"
+
+    table.update_item(
+        Key={"pk": asset["pk"], "sk": asset["sk"]},
+        UpdateExpression="SET #state = :revoked, inspectionDispatchState = :blocked, consentCleanupState = :cleanup_state, consentCleanupUpdatedAt = :updated",
+        ConditionExpression="#state = :current_state",
+        ExpressionAttributeNames={"#state": "state"},
+        ExpressionAttributeValues={
+            ":revoked": "CONSENT_REVOKED",
+            ":blocked": "BLOCKED",
+            ":cleanup_state": cleanup_state,
+            ":updated": now(),
+            ":current_state": state,
+        },
+    )
+    return cleanup_state
+
+
 def reconcile_handler(event, context):
     """Recover stale multipart completions without replaying client-supplied part lists."""
     from datetime import timedelta
 
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
     scan_args = {
-        "FilterExpression": Attr("entityType").eq("ASSET") & (
-            Attr("state").is_in(["COMPLETING", "CANCELING"])
-            | (Attr("state").eq("UPLOADED") & Attr("inspectionDispatchState").eq("PENDING"))
-        ),
-        "ProjectionExpression": "pk, sk, assetId, sessionId, objectKey, objectVersionId, inspectionDispatchState, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
+        # The table is already scanned for stale uploads. Include all asset
+        # records so consent revocation can clean up old and terminal uploads.
+        "FilterExpression": Attr("entityType").is_in(["ASSET", "CONSENT_REVOCATION"]),
+        "ProjectionExpression": "pk, sk, entityType, assetId, sessionId, consentId, objectKey, objectVersionId, inspectionDispatchState, consentCleanupState, cleanupState, uploadId, contentType, expectedSizeBytes, #state, updatedAt",
         "ExpressionAttributeNames": {"#state": "state"},
     }
     examined = 0
     recovered = 0
     failed = 0
+    revocation_records = []
+    revocation_progress = {}
+    unresolved_by_owner = {}
     while True:
         page = table.scan(**scan_args)
         for asset in page.get("Items", []):
+            if asset.get("entityType") == "CONSENT_REVOCATION":
+                revocation_records.append(asset)
+                continue
+            if asset.get("entityType") != "ASSET":
+                continue
+            try:
+                pk = asset.get("pk", "")
+                if not isinstance(pk, str) or not pk.startswith("USER#"):
+                    raise RuntimeError("Stored asset owner partition is invalid.")
+                session = table.get_item(
+                    Key={"pk": asset["pk"], "sk": f"SESSION#{asset['sessionId']}"},
+                    ConsistentRead=True,
+                ).get("Item")
+                consent_id = session.get("consentId") if session else None
+                if not session or not consent_id:
+                    raise RuntimeError("Asset session or consent reference is unavailable.")
+                revoked = bool(table.get_item(
+                    Key={"pk": asset["pk"], "sk": f"REVOCATION#{consent_id}"},
+                    ConsistentRead=True,
+                ).get("Item"))
+                if revoked:
+                    progress_key = (asset["pk"], consent_id)
+                    progress = revocation_progress.setdefault(progress_key, {"pending": 0, "manual": 0})
+                    existing_cleanup = asset.get("consentCleanupState")
+                    if existing_cleanup in {"COMPLETE", "MANUAL_REVIEW"}:
+                        cleanup_state = existing_cleanup
+                    else:
+                        try:
+                            cleanup_state = cleanup_revoked_asset(asset, session)
+                            recovered += 1
+                        except Exception:
+                            failed += 1
+                            cleanup_state = "PENDING"
+                    if cleanup_state == "MANUAL_REVIEW":
+                        progress["manual"] += 1
+                    elif cleanup_state != "COMPLETE":
+                        progress["pending"] += 1
+                    continue
+            except Exception:
+                failed += 1
+                owner_partition = asset.get("pk")
+                if isinstance(owner_partition, str) and owner_partition.startswith("USER#"):
+                    unresolved_by_owner[owner_partition] = True
+                continue
+
             if asset.get("state") == "UPLOADED" and asset.get("inspectionDispatchState") == "PENDING":
                 try:
                     pk = asset.get("pk", "")
@@ -411,6 +511,32 @@ def reconcile_handler(event, context):
             break
         scan_args["ExclusiveStartKey"] = last_key
 
+    for revocation in revocation_records:
+        progress = revocation_progress.get(
+            (revocation["pk"], revocation["consentId"]),
+            {"pending": 0, "manual": 0},
+        )
+        if unresolved_by_owner.get(revocation["pk"]) or progress["manual"]:
+            cleanup_status = "MANUAL_REVIEW"
+        elif progress["pending"]:
+            cleanup_status = "PROCESSING"
+        else:
+            cleanup_status = "COMPLETE"
+        try:
+            table.update_item(
+                Key={"pk": revocation["pk"], "sk": revocation["sk"]},
+                UpdateExpression="SET cleanupState = :cleanup_status, cleanupUpdatedAt = :updated",
+                ConditionExpression="cleanupState = :current_status",
+                ExpressionAttributeValues={
+                    ":cleanup_status": cleanup_status,
+                    ":current_status": revocation.get("cleanupState", "REQUESTED"),
+                    ":updated": now(),
+                },
+            )
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                failed += 1
+
     summary = {"examined": examined, "recovered": recovered, "failed": failed}
     print(json.dumps({"level": "INFO", "message": "upload_reconciliation_complete", **summary}))
     return summary
@@ -458,14 +584,22 @@ def handler(event, context):
                 return response(404, {"error": {"code": "CONSENT_NOT_FOUND", "message": "Consent record was not found."}})
             existing_revocation = table.get_item(Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"}, ConsistentRead=True).get("Item")
             if existing_revocation:
-                return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": existing_revocation["revokedAt"]})
+                return response(200, {
+                    "consentId": consent_id,
+                    "state": "REVOKED",
+                    "revokedAt": existing_revocation["revokedAt"],
+                    "cleanupState": existing_revocation.get("cleanupState", "REQUESTED"),
+                })
             revoked_at = now()
             table.put_item(Item={
                 "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
                 "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
-                "revokedAt": revoked_at,
+                "revokedAt": revoked_at, "cleanupState": "REQUESTED",
             }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
-            return response(200, {"consentId": consent_id, "state": "REVOKED", "revokedAt": revoked_at})
+            return response(200, {
+                "consentId": consent_id, "state": "REVOKED",
+                "revokedAt": revoked_at, "cleanupState": "REQUESTED",
+            })
 
         if method == "POST" and route == "POST /recording-sessions":
             body = parse_body(event)

@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 
-from fakes import ASSET, OTHER_SESSION, ClientError, FakeS3, FakeTable, event, records
+from fakes import ASSET, OTHER_SESSION, SESSION, ClientError, FakeS3, FakeTable, event, records
 
 import app
 
@@ -117,7 +117,7 @@ class UploadLifecycleTests(unittest.TestCase):
 
     def test_resume_rejects_revoked_consent(self):
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
         self.assertEqual(self.call(RESUME)[0], 403)
         self.assertEqual(self.s3.presigned, [])
 
@@ -188,6 +188,9 @@ class UploadLifecycleTests(unittest.TestCase):
         self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")] = {
             "pk": "USER#user-1",
             "sk": "REVOCATION#44444444-4444-4444-4444-444444444444",
+            "entityType": "CONSENT_REVOCATION",
+            "consentId": "44444444-4444-4444-4444-444444444444",
+            "cleanupState": "REQUESTED",
         }
         self.queue.error = None
 
@@ -311,6 +314,106 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "QUEUED")
         self.assertEqual(len(self.queue.messages), 1)
 
+    def test_revocation_cleanup_deletes_exact_uploaded_object_version(self):
+        self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
+        self.table.items[KEY]["objectVersionId"] = "version-1"
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CONSENT_REVOKED")
+        self.assertEqual(self.table.items[KEY]["consentCleanupState"], "COMPLETE")
+        self.assertEqual(self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")]["cleanupState"], "COMPLETE")
+        self.assertEqual(self.s3.deleted, [(self.table.items[KEY]["objectKey"], "version-1")])
+
+    def test_revocation_cleanup_aborts_multipart_upload_without_object(self):
+        self.table.items[KEY]["state"] = "UPLOAD_PENDING"
+        self.s3.object_exists = False
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CONSENT_REVOKED")
+        self.assertEqual(self.table.items[KEY]["consentCleanupState"], "COMPLETE")
+        self.assertEqual(self.s3.aborted, ["up-1"])
+        self.assertEqual(self.s3.deleted, [])
+
+    def test_cleanup_helper_marks_unversioned_existing_object_for_manual_review(self):
+        asset = self.table.items[KEY]
+        asset["state"] = "MEDIA_QA_FAILED"
+        self.s3.head_object = lambda **_: {
+            "ContentLength": 4096, "ContentType": "audio/webm",
+            "Metadata": {"session-id": SESSION, "asset-id": ASSET},
+        }
+        session = self.table.items[("USER#user-1", f"SESSION#{SESSION}")]
+
+        result = app.cleanup_revoked_asset(asset, session)
+
+        self.assertEqual(result, "MANUAL_REVIEW")
+        self.assertEqual(asset["consentCleanupState"], "MANUAL_REVIEW")
+        self.assertEqual(asset["inspectionDispatchState"], "BLOCKED")
+        self.assertEqual(self.s3.deleted, [])
+
+    def test_revocation_cleanup_marks_unversioned_existing_object_for_manual_review(self):
+        self.table.items[KEY]["state"] = "MEDIA_QA_FAILED"
+        self.s3.head_object = lambda **_: {
+            "ContentLength": 4096, "ContentType": "audio/webm",
+            "Metadata": {"session-id": SESSION, "asset-id": ASSET},
+        }
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(self.state(), "CONSENT_REVOKED")
+        self.assertEqual(self.table.items[KEY]["consentCleanupState"], "MANUAL_REVIEW")
+        self.assertEqual(self.table.items[("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")]["cleanupState"], "MANUAL_REVIEW")
+        self.assertEqual(self.s3.deleted, [])
+
+    def test_revocation_cleanup_does_not_claim_complete_when_session_is_missing(self):
+        self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
+        self.table.items[KEY]["objectVersionId"] = "version-1"
+        self.table.items.pop(("USER#user-1", f"SESSION#{SESSION}"))
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {
+            "pk": revocation_key[0], "sk": revocation_key[1],
+            "entityType": "CONSENT_REVOCATION",
+            "consentId": "44444444-4444-4444-4444-444444444444",
+            "cleanupState": "REQUESTED",
+        }
+
+        result = app.reconcile_handler({}, None)
+
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "MANUAL_REVIEW")
+        self.assertEqual(self.s3.deleted, [])
+
+    def test_revocation_cleanup_retries_s3_delete_failure(self):
+        self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
+        self.table.items[KEY]["objectVersionId"] = "version-1"
+        revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
+        self.s3.errors["delete"] = ClientError("InternalError")
+
+        first = app.reconcile_handler({}, None)
+        self.assertEqual(first["failed"], 1)
+        self.assertEqual(self.state(), "MEDIA_QA_PASSED")
+        self.assertNotIn("consentCleanupState", self.table.items[KEY])
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "PROCESSING")
+
+        self.s3.errors.pop("delete")
+        second = app.reconcile_handler({}, None)
+        self.assertEqual(second["recovered"], 1)
+        self.assertEqual(self.state(), "CONSENT_REVOKED")
+        self.assertEqual(self.table.items[KEY]["consentCleanupState"], "COMPLETE")
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "COMPLETE")
+        self.assertEqual(len(self.s3.deleted), 1)
+
     def test_stale_completion_without_object_is_aborted_and_failed(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
@@ -324,7 +427,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
-        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1]}
+        self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "CONSENT_REVOKED")

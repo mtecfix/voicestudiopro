@@ -26,6 +26,10 @@ class InspectionAuthorizationError(RuntimeError):
     """The queued job no longer refers to an authorized, processable asset."""
 
 
+class InspectionConsentRevoked(InspectionAuthorizationError):
+    """Consent was revoked; acknowledge the job without processing media."""
+
+
 class InspectionObjectError(RuntimeError):
     """The requested S3 object version is missing or inconsistent."""
 
@@ -105,7 +109,7 @@ def _authorize_job(table, job) -> tuple[dict, dict, dict]:
 
     # SQS is at-least-once. A redelivery after a successful terminal transition
     # must be acknowledged without downloading or decoding the media again.
-    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED"}:
+    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED"}:
         return asset, None, None
     if asset.get("state") != "UPLOADED":
         raise InspectionAuthorizationError("Asset record is not awaiting media inspection.")
@@ -118,18 +122,18 @@ def _authorize_job(table, job) -> tuple[dict, dict, dict]:
         raise InspectionAuthorizationError("Recording session has no consent reference.")
 
     consent = _get_item(table, job.owner_id, f"CONSENT#{consent_id}")
+    if not consent or consent.get("consentId") != consent_id:
+        raise InspectionAuthorizationError("Required recording consent is unavailable.")
+
+    revocation = _get_item(table, job.owner_id, f"REVOCATION#{consent_id}")
+    if revocation:
+        raise InspectionConsentRevoked("Recording consent has been revoked.")
     if (
-        not consent
-        or consent.get("consentId") != consent_id
-        or consent.get("state") != "ACTIVE"
+        consent.get("state") != "ACTIVE"
         or consent.get("authorizationConfirmed") is not True
         or "recording_capture" not in consent.get("purposes", [])
     ):
         raise InspectionAuthorizationError("Required recording consent is not active.")
-
-    revocation = _get_item(table, job.owner_id, f"REVOCATION#{consent_id}")
-    if revocation:
-        raise InspectionAuthorizationError("Recording consent has been revoked.")
     return asset, session, consent
 
 
@@ -210,7 +214,7 @@ def process_inspection_job(
     if job.bucket != bucket_name:
         raise InspectionAuthorizationError("Job bucket does not match worker configuration.")
     asset, session, consent = _authorize_job(table, job)
-    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED"}:
+    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED"}:
         return {"assetId": job.asset_id, "state": asset["state"], "idempotent": True, "errorCode": asset.get("mediaQaErrorCode")}
     path = _read_versioned_object(s3, job, limits.max_file_bytes, temp_dir=temp_dir)
     try:
@@ -271,6 +275,9 @@ def handle_sqs_event(
             process_inspection_job(
                 job, table, s3, bucket_name, limits, decoder=decoder, temp_dir=temp_dir
             )
+        except InspectionConsentRevoked:
+            # Revocation is terminal for this job; cleanup is handled by scheduled reconciliation.
+            continue
         except Exception:
             # Do not log payloads, object keys, user IDs, audio, or decoder output.
             failures.append({"itemIdentifier": message_id or "unknown"})
