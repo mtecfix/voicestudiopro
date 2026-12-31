@@ -21,6 +21,8 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("- dynamodb:UpdateItem", TEMPLATE)
         self.assertIn("- s3:ListBucket", TEMPLATE)
         self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
+        reconciliation_policy = TEMPLATE.split("  UploadReconciliationFunction:", 1)[1].split("  RecordingApiFunction:", 1)[0]
+        self.assertIn("- s3:GetObjectVersion", reconciliation_policy)
         self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
     def test_recording_api_role_uses_minimum_dynamodb_and_s3_actions(self):
