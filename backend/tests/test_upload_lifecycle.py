@@ -54,6 +54,25 @@ class UploadLifecycleTests(unittest.TestCase):
     def state(self):
         return self.table.items[KEY]["state"]
 
+    def test_consent_asset_index_keys_are_owner_scoped(self):
+        self.assertEqual(
+            app.consent_asset_index_keys(
+                "user-1",
+                "44444444-4444-4444-4444-444444444444",
+                ASSET,
+            ),
+            {
+                "GSI2PK": "USER#user-1#CONSENT#44444444-4444-4444-4444-444444444444",
+                "GSI2SK": f"ASSET#{ASSET}",
+            },
+        )
+        with self.assertRaises(ValueError):
+            app.consent_asset_index_keys(
+                "user-1",
+                "44444444-4444-4444-4444-444444444444",
+                "../other-user-asset",
+            )
+
     def test_supported_audio_container_signatures(self):
         self.assertTrue(app.validate_media_signature("audio/webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 8))
         self.assertTrue(app.validate_media_signature("audio/mp4", b"\x00\x00\x00\x18ftypisom"))
