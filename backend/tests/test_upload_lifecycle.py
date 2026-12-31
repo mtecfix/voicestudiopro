@@ -73,6 +73,20 @@ class UploadLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(asset["GSI2SK"], f"ASSET#{payload['assetId']}")
 
+    def test_reconciliation_asset_index_keys_are_time_ordered(self):
+        self.assertEqual(
+            app.reconcile_asset_index_keys(
+                ASSET,
+                "2026-12-31T16:00:00+00:00",
+            ),
+            {
+                "GSI1PK": "RECONCILE#ASSET",
+                "GSI1SK": "2026-12-31T16:00:00+00:00#33333333-3333-3333-3333-333333333333",
+            },
+        )
+        with self.assertRaises(ValueError):
+            app.reconcile_asset_index_keys("../invalid", "2026-12-31T16:00:00+00:00")
+
     def test_consent_asset_index_keys_are_owner_scoped(self):
         self.assertEqual(
             app.consent_asset_index_keys(

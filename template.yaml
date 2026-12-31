@@ -108,7 +108,20 @@ Resources:
           AttributeType: S
         - AttributeName: GSI2SK
           AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
       GlobalSecondaryIndexes:
+        - IndexName: GSI1ReconciliationWork
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
         - IndexName: GSI2ConsentAssets
           KeySchema:
             - AttributeName: GSI2PK
