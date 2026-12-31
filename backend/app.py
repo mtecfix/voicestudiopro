@@ -907,6 +907,7 @@ def handler(event, context):
             if revoked:
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             uploaded = {}
+            uploaded_parts = []
             marker = 0
             try:
                 while True:
@@ -919,6 +920,7 @@ def handler(event, context):
                         etag = part.get("ETag")
                         if 1 <= number <= int(asset["partCount"]) and isinstance(etag, str):
                             uploaded[number] = etag
+                            uploaded_parts.append(part)
                     if not page.get("IsTruncated"):
                         break
                     next_marker = page.get("NextPartNumberMarker")
@@ -1099,14 +1101,22 @@ def handler(event, context):
                     ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":completing": "COMPLETING", ":updated": now()},
                 )
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
-            s3.complete_multipart_upload(
+            actual_size = sum(int(part.get("Size", 0)) for part in uploaded_parts)
+            if actual_size < 1 or actual_size != int(asset["expectedSizeBytes"]) or actual_size > MAX_BYTES:
+                table.update_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
+                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    ConditionExpression="#state = :completing",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":state": "REJECTED_SIZE", ":completing": "COMPLETING", ":updated": now()},
+                )
+                return response(400, {"error": {"code": "MEDIA_SIZE_MISMATCH", "message": "Uploaded media size does not match the declared size."}})
+            completion = s3.complete_multipart_upload(
                 Bucket=bucket, Key=owned_asset_object_key(uid, asset),
                 UploadId=asset["uploadId"],
                 MultipartUpload={"Parts": normalized},
             )
-            object_key = owned_asset_object_key(uid, asset)
-            head = s3.head_object(Bucket=bucket, Key=object_key)
-            version_id = head.get("VersionId")
+            version_id = completion.get("VersionId") if isinstance(completion, dict) else None
             if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
@@ -1116,29 +1126,6 @@ def handler(event, context):
                     ExpressionAttributeValues={":state": "REJECTED_METADATA", ":completing": "COMPLETING", ":updated": now()},
                 )
                 return response(400, {"error": {"code": "MEDIA_VERSION_MISSING", "message": "The uploaded media object does not have a valid version identifier."}})
-            actual_size = int(head.get("ContentLength", 0))
-            validation_error = validate_uploaded_object(head, asset, session_id, asset_id)
-            if validation_error:
-                rejected_state = "REJECTED_SIZE" if validation_error == "MEDIA_SIZE_MISMATCH" else "REJECTED_METADATA"
-                table.update_item(
-                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :state, updatedAt = :updated",
-                    ConditionExpression="#state = :completing",
-                    ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":state": rejected_state, ":completing": "COMPLETING", ":updated": now()},
-                )
-                message = "Uploaded media size does not match the declared size." if validation_error == "MEDIA_SIZE_MISMATCH" else "Uploaded object metadata does not match the upload intent."
-                return response(400, {"error": {"code": validation_error, "message": message}})
-            header = read_media_header(object_key, version_id)
-            if not validate_media_signature(asset.get("contentType"), header):
-                table.update_item(
-                    Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :state, updatedAt = :updated",
-                    ConditionExpression="#state = :completing",
-                    ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":state": "REJECTED_FORMAT", ":completing": "COMPLETING", ":updated": now()},
-                )
-                return response(400, {"error": {"code": "MEDIA_SIGNATURE_MISMATCH", "message": "The uploaded file header does not match its declared audio format."}})
             updated = now()
             table.update_item(
                 Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
