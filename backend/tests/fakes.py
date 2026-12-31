@@ -90,6 +90,7 @@ class FakeBody:
 class FakeS3:
     def __init__(self):
         self.aborted, self.completed, self.deleted, self.errors, self.on_abort = [], [], [], {}, None
+        self.created_uploads = []
         self.media_header = b"\x1a\x45\xdf\xa3" + b"\x00" * 60
         self.completed_parts = []
         self.parts = [{"PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"', "Size": 4096}]
@@ -101,6 +102,10 @@ class FakeS3:
     def _maybe_fail(self, name):
         if name in self.errors:
             raise self.errors[name]
+
+    def create_multipart_upload(self, **kwargs):
+        self.created_uploads.append(copy.deepcopy(kwargs))
+        return {"UploadId": f"upload-{len(self.created_uploads)}"}
 
     def abort_multipart_upload(self, **kwargs):
         if self.on_abort:
