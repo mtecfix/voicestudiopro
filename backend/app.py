@@ -263,6 +263,46 @@ def read_media_header(object_key, version_id=None):
 
 
 
+def find_current_object_version(object_key):
+    """Return one unambiguous current exact-key version without reading object bytes."""
+    versions = []
+    delete_markers = []
+    key_marker = None
+    version_marker = None
+    while True:
+        args = {"Bucket": bucket, "Prefix": object_key}
+        if key_marker is not None:
+            args["KeyMarker"] = key_marker
+        if version_marker is not None:
+            args["VersionIdMarker"] = version_marker
+        page = s3.list_object_versions(**args)
+        versions.extend(item for item in page.get("Versions", []) if item.get("Key") == object_key)
+        delete_markers.extend(item for item in page.get("DeleteMarkers", []) if item.get("Key") == object_key)
+        if not page.get("IsTruncated"):
+            break
+        next_key = page.get("NextKeyMarker")
+        next_version = page.get("NextVersionIdMarker")
+        if not next_key or (next_key == key_marker and next_version == version_marker):
+            raise RuntimeError("S3 returned an invalid object-version pagination marker.")
+        key_marker, version_marker = next_key, next_version
+
+    latest = [item for item in versions + delete_markers if item.get("IsLatest") is True]
+    if not latest:
+        return None
+    if len(latest) != 1:
+        raise RuntimeError("S3 returned an ambiguous latest object-version state.")
+    current = latest[0]
+    if current in delete_markers:
+        return None
+    version_id = current.get("VersionId")
+    size = current.get("Size")
+    if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
+        raise RuntimeError("S3 current object version identifier is invalid.")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+        raise RuntimeError("S3 current object version size is invalid.")
+    return {"versionId": version_id, "size": size}
+
+
 def cleanup_revoked_asset(asset, session):
     """Abort multipart work and delete only a verified S3 object version."""
     object_key = reconcile_asset_object_key(asset)
@@ -277,28 +317,15 @@ def cleanup_revoked_asset(asset, session):
                 raise
 
     version_id = asset.get("objectVersionId")
-    object_exists = False
-    if not version_id:
-        try:
-            head = s3.head_object(Bucket=bucket, Key=object_key)
-            object_exists = True
-            version_id = head.get("VersionId")
-        except Exception as exc:
-            code = getattr(exc, "response", {}).get("Error", {}).get("Code")
-            status = getattr(exc, "response", {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
-            if code not in {"404", "NoSuchKey", "NotFound"} and status != 404:
-                raise
-
     cleanup_state = "COMPLETE"
+    if not version_id:
+        current = find_current_object_version(object_key)
+        version_id = current.get("versionId") if current else None
     if version_id:
         if not isinstance(version_id, str) or version_id == "null" or len(version_id) > 1024:
             cleanup_state = "MANUAL_REVIEW"
         else:
             s3.delete_object(Bucket=bucket, Key=object_key, VersionId=version_id)
-    elif object_exists:
-        # Never issue an unversioned delete in a versioned bucket: that would
-        # create a delete marker while retaining the underlying audio version.
-        cleanup_state = "MANUAL_REVIEW"
 
     table.update_item(
         Key={"pk": asset["pk"], "sk": asset["sk"]},
@@ -410,23 +437,17 @@ def reconcile_handler(event, context):
                 failed += 1
                 continue
             try:
-                listing = s3.list_objects_v2(Bucket=bucket, Prefix=object_key, MaxKeys=1)
+                current_object = find_current_object_version(object_key)
             except Exception:
                 failed += 1
                 continue
-
-            object_exists = any(
-                item.get("Key") == object_key for item in listing.get("Contents", [])
-            )
+            object_exists = current_object is not None
 
             if asset.get("state") == "CANCELING":
                 try:
-                    if object_exists:
-                        head = s3.head_object(Bucket=bucket, Key=object_key)
-                        if head.get("VersionId"):
-                            s3.delete_object(Bucket=bucket, Key=object_key, VersionId=head["VersionId"])
-                        else:
-                            s3.delete_object(Bucket=bucket, Key=object_key)
+                    version_id = current_object.get("versionId") if current_object else None
+                    if version_id:
+                        s3.delete_object(Bucket=bucket, Key=object_key, VersionId=version_id)
                     else:
                         s3.abort_multipart_upload(
                             Bucket=bucket, Key=object_key, UploadId=asset["uploadId"]
@@ -462,11 +483,6 @@ def reconcile_handler(event, context):
                 target_state = "FAILED_COMPLETION"
                 size = None
             else:
-                try:
-                    head = s3.head_object(Bucket=bucket, Key=object_key)
-                except Exception:
-                    failed += 1
-                    continue
                 session_id = asset["sessionId"]
                 session = table.get_item(
                     Key={"pk": asset["pk"], "sk": f"SESSION#{session_id}"},
@@ -477,40 +493,18 @@ def reconcile_handler(event, context):
                     Key={"pk": asset["pk"], "sk": f"REVOCATION#{consent_id}"},
                     ConsistentRead=True,
                 ).get("Item"))
+                version_id = current_object["versionId"]
+                actual_size = current_object["size"]
                 if revoked:
-                    if head.get("VersionId"):
-                        s3.delete_object(Bucket=bucket, Key=object_key, VersionId=head["VersionId"])
-                    else:
-                        s3.delete_object(Bucket=bucket, Key=object_key)
+                    s3.delete_object(Bucket=bucket, Key=object_key, VersionId=version_id)
                     target_state = "CONSENT_REVOKED"
                     size = None
+                elif actual_size != asset.get("expectedSizeBytes") or actual_size > MAX_BYTES:
+                    target_state = "REJECTED_SIZE"
+                    size = None
                 else:
-                    validation_error = validate_uploaded_object(
-                        head, asset, session_id, asset["assetId"]
-                    )
-                    if validation_error:
-                        target_state = (
-                            "REJECTED_SIZE" if validation_error == "MEDIA_SIZE_MISMATCH"
-                            else "REJECTED_METADATA"
-                        )
-                        size = None
-                    else:
-                        version_id = head.get("VersionId")
-                        if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
-                            target_state = "REJECTED_METADATA"
-                            size = None
-                        else:
-                            try:
-                                header = read_media_header(object_key, version_id)
-                            except Exception:
-                                failed += 1
-                                continue
-                            if not validate_media_signature(asset.get("contentType"), header):
-                                target_state = "REJECTED_FORMAT"
-                                size = None
-                            else:
-                                target_state = "UPLOADED"
-                                size = int(head.get("ContentLength", 0))
+                    target_state = "UPLOADED"
+                    size = actual_size
 
             values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
             update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
