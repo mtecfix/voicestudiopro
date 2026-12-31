@@ -2,6 +2,19 @@
 
 This plan sequences implementation from the current upload foundation through a controlled pilot. It is deliberately split into reviewable pull requests. A PR is not complete merely because it is open: required CI, code review, and environment-specific validation must pass.
 
+## Operating cost is a launch requirement
+
+PR #46 adds `docs/OPERATING_COST_MODEL_AND_GUARDRAILS.md`. This is a required planning input for implementation, not a post-launch optimization. Do not enable paid voice inference, GPU capacity, or GuardDuty malware scanning until workload assumptions, dated provider pricing, an owner-approved spend ceiling, quotas, and billing alerts are documented.
+
+The next cost-sensitive engineering work, after the active storage/IAM chain is validated, is:
+1. Replace the five-minute full-table reconciliation scan with a sparse, indexed, bounded query for work that genuinely needs reconciliation. Preserve consent-revocation cleanup semantics; do not simply filter terminal assets out of cleanup.
+2. Add per-user and global limits for uploaded minutes, concurrent media jobs, generated minutes, and regeneration frequency before enabling self-service paid inference.
+3. Add per-job cost attribution (job type, input/output duration, provider/model, compute class, runtime, retry count, outcome, estimated cost) without logging audio or sensitive personal data.
+4. Benchmark candidate voice providers on representative synthetic/consented jobs. Compare fully loaded cost per successful generated audio minute, including retries and cold starts, rather than hourly GPU price alone.
+5. Produce low/base/high monthly cost scenarios and approve the pilot spend ceiling before any metered service activation.
+
+Current cost posture: the media worker is bounded to 2 GiB memory, 300 seconds and reserved concurrency 2; S3 noncurrent versions and incomplete multipart uploads have one-day lifecycle rules; SQS/DLQ retention is 14 days with five receives before redrive; GuardDuty and paid voice inference are not enabled. These limits reduce exposure but do not constitute a hard monthly spend cap.
+
 ## Current open PR stack
 
 | PR | Scope | Depends on | Gate |
