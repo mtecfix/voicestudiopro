@@ -6,9 +6,9 @@ TEMPLATE = (pathlib.Path(__file__).parents[2] / "template.yaml").read_text()
 
 class TemplateSafetyTests(unittest.TestCase):
     def test_api_role_cannot_read_raw_object_bytes(self):
-        api_policy = TEMPLATE.split("  RecordingApiFunction:", 1)[1].split("\nOutputs:", 1)[0]
-        self.assertNotIn("- s3:GetObject\\n", api_policy)
-        self.assertNotIn("- s3:GetObjectVersion\\n", api_policy)
+        api_policy = TEMPLATE.split("  RecordingApiFunction:", 1)[1].split("\n  MediaInspectionFunction:", 1)[0]
+        self.assertNotIn("- s3:GetObject\n", api_policy)
+        self.assertNotIn("- s3:GetObjectVersion\n", api_policy)
 
     def test_self_sign_up_is_off_by_default(self):
         self.assertIn("AllowSelfSignUp:\n    Type: String\n    Default: 'false'", TEMPLATE)
@@ -25,8 +25,8 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
         reconciliation_policy = TEMPLATE.split("  UploadReconciliationFunction:", 1)[1].split("  RecordingApiFunction:", 1)[0]
         self.assertNotIn("- s3:DeleteObject\n", reconciliation_policy)
-        self.assertNotIn("- s3:GetObject\\n", reconciliation_policy)
-        self.assertNotIn("- s3:GetObjectVersion\\n", reconciliation_policy)
+        self.assertNotIn("- s3:GetObject\n", reconciliation_policy)
+        self.assertNotIn("- s3:GetObjectVersion\n", reconciliation_policy)
         self.assertIn("- s3:GetObjectVersionTagging", reconciliation_policy)
         self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
