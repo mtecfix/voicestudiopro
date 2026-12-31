@@ -319,9 +319,12 @@ def cleanup_revoked_asset(asset, session):
     version_id = asset.get("objectVersionId")
     cleanup_state = "COMPLETE"
     if not version_id:
-        current = find_current_object_version(object_key)
-        version_id = current.get("versionId") if current else None
-    if version_id:
+        try:
+            current = find_current_object_version(object_key)
+            version_id = current.get("versionId") if current else None
+        except Exception:
+            cleanup_state = "MANUAL_REVIEW"
+    if version_id and cleanup_state != "MANUAL_REVIEW":
         if not isinstance(version_id, str) or version_id == "null" or len(version_id) > 1024:
             cleanup_state = "MANUAL_REVIEW"
         else:
