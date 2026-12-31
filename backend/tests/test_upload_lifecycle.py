@@ -421,9 +421,9 @@ class UploadLifecycleTests(unittest.TestCase):
     def test_cleanup_helper_marks_unversioned_existing_object_for_manual_review(self):
         asset = self.table.items[KEY]
         asset["state"] = "MEDIA_QA_FAILED"
-        self.s3.head_object = lambda **_: {
-            "ContentLength": 4096, "ContentType": "audio/webm",
-            "Metadata": {"session-id": SESSION, "asset-id": ASSET},
+        self.s3.list_object_versions = lambda **kwargs: {
+            "Versions": [{"Key": kwargs["Prefix"], "Size": 4096, "IsLatest": True}],
+            "DeleteMarkers": [], "IsTruncated": False,
         }
         session = self.table.items[("USER#user-1", f"SESSION#{SESSION}")]
 
@@ -436,9 +436,9 @@ class UploadLifecycleTests(unittest.TestCase):
 
     def test_revocation_cleanup_marks_unversioned_existing_object_for_manual_review(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_FAILED"
-        self.s3.head_object = lambda **_: {
-            "ContentLength": 4096, "ContentType": "audio/webm",
-            "Metadata": {"session-id": SESSION, "asset-id": ASSET},
+        self.s3.list_object_versions = lambda **kwargs: {
+            "Versions": [{"Key": kwargs["Prefix"], "Size": 4096, "IsLatest": True}],
+            "DeleteMarkers": [], "IsTruncated": False,
         }
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
         self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
