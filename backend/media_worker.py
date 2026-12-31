@@ -7,6 +7,7 @@ transaction that fails if consent has been revoked concurrently.
 """
 import json
 import os
+from dataclasses import asdict
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,9 +16,11 @@ from typing import Callable
 import boto3
 
 try:
+    from .media_acoustic_qa import AcousticQaError, AcousticQaResult, inspect_acoustic_quality
     from .media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from .media_inspection import InvalidInspectionJob, parse_sqs_record
 except ImportError:  # direct module import in the existing unittest harness
+    from media_acoustic_qa import AcousticQaError, AcousticQaResult, inspect_acoustic_quality
     from media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from media_inspection import InvalidInspectionJob, parse_sqs_record
 
@@ -208,9 +211,10 @@ def process_inspection_job(
     bucket_name: str,
     limits: DecoderLimits,
     decoder: Callable = inspect_audio_file,
+    acoustic_analyzer: Callable = inspect_acoustic_quality,
     temp_dir: str | None = None,
 ) -> dict:
-    """Authorize, download the exact object version, decode, and commit QA state."""
+    """Authorize, download the exact object version, decode, run acoustic QA, and commit."""
     if job.bucket != bucket_name:
         raise InspectionAuthorizationError("Job bucket does not match worker configuration.")
     asset, session, consent = _authorize_job(table, job)
@@ -220,23 +224,35 @@ def process_inspection_job(
     try:
         try:
             inspection = decoder(path, limits)
-            qa = {
-                "schemaVersion": 1,
-                "objectVersionId": job.version_id,
+            technical = {
                 "fileSizeBytes": inspection.file_size_bytes,
                 "durationSeconds": inspection.duration_seconds,
                 "container": inspection.container,
                 "codec": inspection.codec,
                 "sampleRateHz": inspection.sample_rate_hz,
                 "channels": inspection.channels,
-                "result": "PASSED",
             }
-            target_state = "MEDIA_QA_PASSED"
-            error_code = None
+            try:
+                acoustic = acoustic_analyzer(path, inspection.duration_seconds, limits)
+                acoustic_metrics = asdict(acoustic)
+                error_code = acoustic.error_code
+            except AcousticQaError as exc:
+                acoustic_metrics = {"schema_version": 1, "passed": False, "error_code": exc.code}
+                error_code = exc.code
+            target_state = "MEDIA_QA_PASSED" if error_code is None else "MEDIA_QA_FAILED"
+            qa = {
+                "schemaVersion": 2,
+                "objectVersionId": job.version_id,
+                "technical": technical,
+                "acoustic": acoustic_metrics,
+                "result": "PASSED" if error_code is None else "FAILED",
+            }
         except MediaDecodeError as exc:
             qa = {
-                "schemaVersion": 1,
+                "schemaVersion": 2,
                 "objectVersionId": job.version_id,
+                "technical": None,
+                "acoustic": None,
                 "result": "FAILED",
             }
             target_state = "MEDIA_QA_FAILED"
@@ -261,6 +277,7 @@ def handle_sqs_event(
     bucket_name: str,
     limits: DecoderLimits,
     decoder: Callable = inspect_audio_file,
+    acoustic_analyzer: Callable = inspect_acoustic_quality,
     temp_dir: str | None = None,
 ) -> dict:
     """Process SQS records independently and return partial batch failures."""
@@ -273,7 +290,8 @@ def handle_sqs_event(
         try:
             job = parse_sqs_record(record, bucket_name)
             process_inspection_job(
-                job, table, s3, bucket_name, limits, decoder=decoder, temp_dir=temp_dir
+                job, table, s3, bucket_name, limits, decoder=decoder,
+                acoustic_analyzer=acoustic_analyzer, temp_dir=temp_dir
             )
         except InspectionConsentRevoked:
             # Revocation is terminal for this job; cleanup is handled by scheduled reconciliation.
