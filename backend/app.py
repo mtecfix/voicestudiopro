@@ -306,6 +306,43 @@ def find_current_object_version(object_key):
     return {"versionId": version_id, "size": size}
 
 
+def delete_all_exact_object_versions(object_key):
+    """Delete every exact-key version and delete marker; verify the key is empty."""
+    entries = []
+    key_marker = None
+    version_marker = None
+    while True:
+        args = {"Bucket": bucket, "Prefix": object_key}
+        if key_marker is not None:
+            args["KeyMarker"] = key_marker
+        if version_marker is not None:
+            args["VersionIdMarker"] = version_marker
+        page = s3.list_object_versions(**args)
+        entries.extend(
+            item for item in page.get("Versions", []) + page.get("DeleteMarkers", [])
+            if item.get("Key") == object_key
+        )
+        if not page.get("IsTruncated"):
+            break
+        next_key = page.get("NextKeyMarker")
+        next_version = page.get("NextVersionIdMarker")
+        if not next_key or (next_key == key_marker and next_version == version_marker):
+            raise RuntimeError("S3 returned an invalid object-version pagination marker.")
+        key_marker, version_marker = next_key, next_version
+
+    for entry in entries:
+        version_id = entry.get("VersionId")
+        if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
+            raise RuntimeError("S3 returned an invalid version identifier during consent cleanup.")
+    for entry in entries:
+        s3.delete_object(Bucket=bucket, Key=object_key, VersionId=entry["VersionId"])
+
+    remaining = find_current_object_version(object_key)
+    if remaining is not None:
+        raise RuntimeError("S3 object versions remain after consent cleanup.")
+    return len(entries)
+
+
 def cleanup_revoked_asset(asset, session):
     """Abort multipart work and delete only a verified S3 object version."""
     object_key = reconcile_asset_object_key(asset)
@@ -319,19 +356,11 @@ def cleanup_revoked_asset(asset, session):
             if getattr(exc, "response", {}).get("Error", {}).get("Code") != "NoSuchUpload":
                 raise
 
-    version_id = asset.get("objectVersionId")
     cleanup_state = "COMPLETE"
-    if not version_id:
-        try:
-            current = find_current_object_version(object_key)
-            version_id = current.get("versionId") if current else None
-        except Exception:
-            cleanup_state = "MANUAL_REVIEW"
-    if version_id and cleanup_state != "MANUAL_REVIEW":
-        if not isinstance(version_id, str) or version_id == "null" or len(version_id) > 1024:
-            cleanup_state = "MANUAL_REVIEW"
-        else:
-            s3.delete_object(Bucket=bucket, Key=object_key, VersionId=version_id)
+    try:
+        delete_all_exact_object_versions(object_key)
+    except Exception:
+        cleanup_state = "MANUAL_REVIEW"
 
     table.update_item(
         Key={"pk": asset["pk"], "sk": asset["sk"]},
@@ -502,7 +531,7 @@ def reconcile_handler(event, context):
                 version_id = current_object["versionId"]
                 actual_size = current_object["size"]
                 if revoked:
-                    s3.delete_object(Bucket=bucket, Key=object_key, VersionId=version_id)
+                    delete_all_exact_object_versions(object_key)
                     target_state = "CONSENT_REVOKED"
                     size = None
                 elif actual_size != asset.get("expectedSizeBytes") or actual_size > MAX_BYTES:
