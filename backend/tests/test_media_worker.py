@@ -13,6 +13,8 @@ from media_inspection import parse_inspection_job
 from media_worker import (
     InspectionAuthorizationError,
     InspectionConsentRevoked,
+    InspectionMalwareBlocked,
+    InspectionMalwareScanPending,
     InspectionObjectError,
     handle_sqs_event,
     process_inspection_job,
@@ -45,6 +47,17 @@ class FakeS3:
         self.version = version
         self.declared_size = len(data) if declared_size is None else declared_size
         self.calls = []
+        self.malware_scan_status = "NO_THREATS_FOUND"
+        self.tagging_calls = []
+
+    def get_object_tagging(self, **kwargs):
+        self.tagging_calls.append((kwargs["Key"], kwargs.get("VersionId")))
+        if self.malware_scan_status is None:
+            return {"TagSet": []}
+        return {"TagSet": [{
+            "Key": "GuardDutyMalwareScanStatus",
+            "Value": self.malware_scan_status,
+        }]}
 
     def get_object(self, **kwargs):
         self.calls.append(kwargs)
@@ -98,6 +111,7 @@ def make_table(state="UPLOADED", purposes=None):
     items = records(state=state)
     items[0]["sessionId"] = SESSION
     items[1]["objectVersionId"] = VERSION
+    items[1]["inspectionDispatchState"] = "QUEUED"
     items.append({
         "pk": f"USER#{OWNER}",
         "sk": f"CONSENT#{CONSENT}",
@@ -223,6 +237,111 @@ class MediaWorkerTests(unittest.TestCase):
         self.assertEqual(result["state"], "MEDIA_QA_PASSED")
         self.assertEqual(s3.calls, [])
         self.assertEqual(table.meta.client.calls, [])
+
+    def test_pending_malware_scan_prevents_download_and_decode(self):
+        table = make_table()
+        s3 = FakeS3()
+        s3.malware_scan_status = None
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        with self.assertRaises(InspectionMalwareScanPending):
+            process_inspection_job(
+                make_job(), table, s3, BUCKET, LIMITS,
+                decoder=decoder, acoustic_analyzer=good_acoustic,
+            )
+        self.assertEqual(s3.calls, [])
+        decoder.assert_not_called()
+
+    def test_threat_result_is_acknowledged_without_download_or_decode(self):
+        table = make_table()
+        s3 = FakeS3()
+        s3.malware_scan_status = "THREATS_FOUND"
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        record = {
+            "messageId": "threat-message",
+            "body": json.dumps({
+                "schemaVersion": 1, "eventId": "event-123", "ownerId": OWNER,
+                "sessionId": SESSION, "assetId": ASSET, "bucket": BUCKET,
+                "objectKey": KEY, "versionId": VERSION,
+            }),
+        }
+        result = handle_sqs_event(
+            {"Records": [record]}, table, s3, BUCKET, LIMITS,
+            decoder=decoder, acoustic_analyzer=good_acoustic,
+        )
+        self.assertEqual(result, {"batchItemFailures": []})
+        self.assertEqual(s3.calls, [])
+        decoder.assert_not_called()
+
+    def test_pending_malware_scan_retries_message_without_download(self):
+        table = make_table()
+        s3 = FakeS3()
+        s3.malware_scan_status = None
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        record = {
+            "messageId": "scan-pending",
+            "body": json.dumps({
+                "schemaVersion": 1, "eventId": "event-123", "ownerId": OWNER,
+                "sessionId": SESSION, "assetId": ASSET, "bucket": BUCKET,
+                "objectKey": KEY, "versionId": VERSION,
+            }),
+        }
+        result = handle_sqs_event(
+            {"Records": [record]}, table, s3, BUCKET, LIMITS,
+            decoder=decoder, acoustic_analyzer=good_acoustic,
+        )
+        self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "scan-pending"}]})
+        self.assertEqual(s3.calls, [])
+        decoder.assert_not_called()
+
+    def test_threat_tag_quarantines_asset_and_acknowledges_message(self):
+        table = make_table()
+        s3 = FakeS3()
+        s3.malware_scan_status = "THREATS_FOUND"
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        record = {
+            "messageId": "threat-message",
+            "body": json.dumps({
+                "schemaVersion": 1, "eventId": "event-123", "ownerId": OWNER,
+                "sessionId": SESSION, "assetId": ASSET, "bucket": BUCKET,
+                "objectKey": KEY, "versionId": VERSION,
+            }),
+        }
+        result = handle_sqs_event(
+            {"Records": [record]}, table, s3, BUCKET, LIMITS,
+            decoder=decoder, acoustic_analyzer=good_acoustic,
+        )
+        self.assertEqual(result, {"batchItemFailures": []})
+        asset = table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]
+        self.assertEqual(asset["state"], "QUARANTINED")
+        self.assertEqual(asset["inspectionDispatchState"], "BLOCKED")
+        self.assertEqual(asset["malwareScanStatus"], "THREAT")
+        self.assertEqual(s3.calls, [])
+        decoder.assert_not_called()
+
+    def test_failed_scan_tag_marks_asset_for_manual_review(self):
+        table = make_table()
+        s3 = FakeS3()
+        s3.malware_scan_status = "FAILED"
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        record = {
+            "messageId": "scan-failed",
+            "body": json.dumps({
+                "schemaVersion": 1, "eventId": "event-123", "ownerId": OWNER,
+                "sessionId": SESSION, "assetId": ASSET, "bucket": BUCKET,
+                "objectKey": KEY, "versionId": VERSION,
+            }),
+        }
+        result = handle_sqs_event(
+            {"Records": [record]}, table, s3, BUCKET, LIMITS,
+            decoder=decoder, acoustic_analyzer=good_acoustic,
+        )
+        self.assertEqual(result, {"batchItemFailures": []})
+        asset = table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]
+        self.assertEqual(asset["state"], "MALWARE_SCAN_REVIEW")
+        self.assertEqual(asset["inspectionDispatchState"], "BLOCKED")
+        self.assertEqual(asset["malwareScanStatus"], "MANUAL_REVIEW")
+        self.assertEqual(s3.calls, [])
+        decoder.assert_not_called()
 
     def test_already_revoked_asset_is_idempotently_acknowledged(self):
         table = make_table(state="CONSENT_REVOKED")

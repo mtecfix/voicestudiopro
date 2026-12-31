@@ -19,10 +19,12 @@ try:
     from .media_acoustic_qa import AcousticQaError, AcousticQaResult, inspect_acoustic_quality
     from .media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from .media_inspection import InvalidInspectionJob, parse_sqs_record
+    from .media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
 except ImportError:  # direct module import in the existing unittest harness
     from media_acoustic_qa import AcousticQaError, AcousticQaResult, inspect_acoustic_quality
     from media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from media_inspection import InvalidInspectionJob, parse_sqs_record
+    from media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
 
 
 class InspectionAuthorizationError(RuntimeError):
@@ -31,6 +33,14 @@ class InspectionAuthorizationError(RuntimeError):
 
 class InspectionConsentRevoked(InspectionAuthorizationError):
     """Consent was revoked; acknowledge the job without processing media."""
+
+
+class InspectionMalwareScanPending(RuntimeError):
+    """The exact object version has not received a clean malware scan result yet."""
+
+
+class InspectionMalwareBlocked(RuntimeError):
+    """The malware scan found a threat or requires manual review."""
 
 
 class InspectionObjectError(RuntimeError):
@@ -204,6 +214,28 @@ def _commit_result(table, job, consent_id: str, state: str, qa: dict, error_code
     )
 
 
+def _mark_malware_disposition(table, job, target_state: str, malware_status: str) -> None:
+    """Persist a terminal malware disposition without downloading the object."""
+    try:
+        table.update_item(
+            Key={"pk": f"USER#{job.owner_id}", "sk": f"ASSET#{job.asset_id}"},
+            UpdateExpression="SET #state = :target, inspectionDispatchState = :blocked, malwareScanStatus = :malware_status, updatedAt = :updated",
+            ConditionExpression="#state = :uploaded AND inspectionDispatchState = :queued",
+            ExpressionAttributeNames={"#state": "state"},
+            ExpressionAttributeValues={
+                ":uploaded": "UPLOADED",
+                ":queued": "QUEUED",
+                ":target": target_state,
+                ":blocked": "BLOCKED",
+                ":malware_status": malware_status,
+                ":updated": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+
+
 def process_inspection_job(
     job,
     table,
@@ -218,8 +250,19 @@ def process_inspection_job(
     if job.bucket != bucket_name:
         raise InspectionAuthorizationError("Job bucket does not match worker configuration.")
     asset, session, consent = _authorize_job(table, job)
-    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED"}:
+    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED", "QUARANTINED", "MALWARE_SCAN_REVIEW"}:
         return {"assetId": job.asset_id, "state": asset["state"], "idempotent": True, "errorCode": asset.get("mediaQaErrorCode")}
+    malware_state = get_versioned_malware_scan_state(
+        s3, bucket_name, job.object_key, job.version_id
+    )
+    if malware_state == MalwareScanState.PENDING:
+        raise InspectionMalwareScanPending("The exact object version is awaiting a clean malware scan.")
+    if malware_state == MalwareScanState.THREAT:
+        _mark_malware_disposition(table, job, "QUARANTINED", malware_state.value)
+        raise InspectionMalwareBlocked("The exact object version was flagged as malicious.")
+    if malware_state == MalwareScanState.MANUAL_REVIEW:
+        _mark_malware_disposition(table, job, "MALWARE_SCAN_REVIEW", malware_state.value)
+        raise InspectionMalwareBlocked("The exact object version requires malware scan review.")
     path = _read_versioned_object(s3, job, limits.max_file_bytes, temp_dir=temp_dir)
     try:
         try:
@@ -293,8 +336,8 @@ def handle_sqs_event(
                 job, table, s3, bucket_name, limits, decoder=decoder,
                 acoustic_analyzer=acoustic_analyzer, temp_dir=temp_dir
             )
-        except InspectionConsentRevoked:
-            # Revocation is terminal for this job; cleanup is handled by scheduled reconciliation.
+        except (InspectionConsentRevoked, InspectionMalwareBlocked):
+            # Consent revocation and malware dispositions are terminal for this message.
             continue
         except Exception:
             # Do not log payloads, object keys, user IDs, audio, or decoder output.

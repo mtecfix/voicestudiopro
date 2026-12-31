@@ -42,7 +42,7 @@ class FakeTable:
         expected = ExpressionAttributeValues[expected_name]
         if not item or item.get(condition_field) != expected:
             raise ClientError("ConditionalCheckFailedException")
-        for state_key in (":target", ":state", ":revoked", ":canceled", ":canceling", ":completing"):
+        for state_key in (":target", ":target_state", ":state", ":revoked", ":canceled", ":canceling", ":completing"):
             if state_key in ExpressionAttributeValues:
                 item["state"] = ExpressionAttributeValues[state_key]
                 break
@@ -62,6 +62,8 @@ class FakeTable:
             item["consentCleanupState"] = ExpressionAttributeValues[":cleanup_state"]
         if ":cleanup_status" in ExpressionAttributeValues:
             item["cleanupState"] = ExpressionAttributeValues[":cleanup_status"]
+        if ":malware_status" in ExpressionAttributeValues:
+            item["malwareScanStatus"] = ExpressionAttributeValues[":malware_status"]
         if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
             item.pop("expiresIn", None)
 
@@ -93,6 +95,8 @@ class FakeS3:
         self.parts = [{"PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"', "Size": 4096}]
         self.presigned = []
         self.object_exists = True
+        self.malware_scan_status = "NO_THREATS_FOUND"
+        self.tagging_calls = []
 
     def _maybe_fail(self, name):
         if name in self.errors:
@@ -130,6 +134,16 @@ class FakeS3:
     def delete_object(self, **kwargs):
         self._maybe_fail("delete")
         self.deleted.append((kwargs["Key"], kwargs.get("VersionId")))
+
+    def get_object_tagging(self, **kwargs):
+        self._maybe_fail("tagging")
+        self.tagging_calls.append((kwargs["Key"], kwargs.get("VersionId")))
+        if self.malware_scan_status is None:
+            return {"TagSet": []}
+        return {"TagSet": [{
+            "Key": "GuardDutyMalwareScanStatus",
+            "Value": self.malware_scan_status,
+        }]}
 
     def head_object(self, **_):
         self._maybe_fail("head")
