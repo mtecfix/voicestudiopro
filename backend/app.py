@@ -359,7 +359,8 @@ def cleanup_revoked_asset(asset, session):
     cleanup_state = "COMPLETE"
     try:
         delete_all_exact_object_versions(object_key)
-    except Exception:
+    except RuntimeError:
+        # Malformed or ambiguous S3 version state requires human review.
         cleanup_state = "MANUAL_REVIEW"
 
     table.update_item(
