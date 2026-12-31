@@ -2,7 +2,7 @@
 
 This plan is the current engineering sequence for VoiceStudio Pro. Product scope is defined in the Linear document **VoiceStudio Pro — Consolidated Product Definition & Execution Baseline** and in `docs/PRODUCT_OVERVIEW.md`. A PR is not complete merely because it is open: required CI, code review, security review and environment-specific validation must pass.
 
-## Repository and PR status (2026-12-30)
+## Repository and PR status (2026-12-31)
 
 PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend tests, browser E2E, resumable multipart uploads, browser recovery, bounded container-signature checks and the four-segment completeness report. The signature and completeness checks are preliminary; they are not decoder-backed or acoustic QA.
 
@@ -29,6 +29,23 @@ PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend test
 | [#34](https://github.com/mtecfix/voicestudiopro/pull/34) | Gate media inspection on exact-version GuardDuty malware scan results (Linear MET-100) | #33 | Secret scan passed; Application CI remains in progress at FFmpeg availability setup |
 | [#35](https://github.com/mtecfix/voicestudiopro/pull/35) | Make consent revocation idempotent under concurrent requests (Linear MET-101) | #34 | Secret scan passed; Application CI running |
 | [#36](https://github.com/mtecfix/voicestudiopro/pull/36) | Test consent/session-QA tenant isolation and preserve segment completeness across async QA states (Linear MET-102/MET-103) | #35 | Application CI and Secret scan queued on latest head |
+
+### Current security-boundary continuation (#37–#44)
+
+The earlier table records the initial storage/IAM stack. The current continuation is:
+
+| PR | Scope | Dependency | Latest known validation |
+|---|---|---|---|
+| [#37](https://github.com/mtecfix/voicestudiopro/pull/37) | Align session QA fixtures with asynchronous media states | #36 | Backend, frontend and secret scan passed |
+| [#38](https://github.com/mtecfix/voicestudiopro/pull/38) | Make latest segment attempt authoritative in QA report | #37 | Backend, frontend and secret scan passed |
+| [#39](https://github.com/mtecfix/voicestudiopro/pull/39) | Refresh README handoff | `main` | Documentation-only; latest content update pushed |
+| [#40](https://github.com/mtecfix/voicestudiopro/pull/40) | Add exact-version read permission to API role | #38 | Backend, frontend and secret scan passed |
+| [#41](https://github.com/mtecfix/voicestudiopro/pull/41) | Add exact-version read permission to reconciler role | #40 | Backend, frontend and secret scan passed |
+| [#42](https://github.com/mtecfix/voicestudiopro/pull/42) | Document the pre-scan S3 read-boundary design | #41 | Documentation-only; defines API/reconciler no-read and worker post-scan read design |
+| [#43](https://github.com/mtecfix/voicestudiopro/pull/43) | Remove API pre-scan raw reads; move signature validation into worker | #42 | Latest Application CI running after fixing missing Dockerfile copy of `backend/media_signature.py`; latest secret scan passed |
+| [#44](https://github.com/mtecfix/voicestudiopro/pull/44) | Recover/clean up exact versions without reconciler raw reads | #43 | Application CI/secret scan running; adds pagination, exact-key, delete-marker, incomplete-listing and version-only deletion tests |
+
+PRs #33–#44 remain open drafts. The active stacked code chain is #33 → #34 → #35 → #36 → #37 → #38 → #40 → #41 → #42 → #43 → #44. PR #39 is a separate documentation branch. PR #36's original backend fixture failures are addressed by #37; do not describe #36's original run as green. PR #43 and #44 must not be treated as validated until their latest-head CI completes successfully.
 
 ### Independent documentation PRs
 
@@ -91,7 +108,9 @@ PR #27 defines a strict, versioned SQS message contract and validates bucket, ow
 - PR #34 adds a fail-closed exact-VersionId S3 tag gate using `GuardDutyMalwareScanStatus`: only `NO_THREATS_FOUND` can be dispatched/downloaded; `THREATS_FOUND` becomes QUARANTINED and unsupported/failed/unknown results go to MALWARE_SCAN_REVIEW. GuardDuty is not enabled by CI or this PR.
 - Enabling GuardDuty Malware Protection for S3 is a paid deployment decision. Object tagging must be enabled before pilot uploads; existing untagged objects require approved on-demand scanning or manual review. Obtain explicit approval and a spending ceiling before enabling it.
 - Acoustic QA is not a malware scan and cannot replace this pre-decoder gate.
-- Add malware scanning in the isolated worker before any media is made eligible for downstream processing.
+- PR #42 documents the required no-pre-scan-read boundary. PR #43 implements API multipart-size validation from `ListParts`, persists the completion `VersionId`, removes API `HeadObject`/ranged `GetObject`, and performs media-signature validation in the worker only after the exact-version clean scan gate and download.
+- PR #44 replaces reconciler object reads with paginated `ListObjectVersions`, exact-key filtering and unambiguous latest-version recovery. It removes reconciler `GetObject`/version-read and unversioned delete permissions; cleanup uses exact `DeleteObjectVersion` only. Incomplete or ambiguous histories fail closed for manual review.
+- These PRs do not enable GuardDuty or deploy an S3 TBAC bucket policy. The worker is the only application role retaining raw exact-version read access, but a universal pre-scan deny is not established until a tested bucket policy is deployed.
 - Quarantine suspicious, malformed, unsupported or decoder-failing objects; do not expose them as approved assets.
 - Extract duration, codec, sample rate, channels, peak/clipping, silence and speech-presence metrics.
 - Separate deterministic technical thresholds from provider-specific model acceptance.
