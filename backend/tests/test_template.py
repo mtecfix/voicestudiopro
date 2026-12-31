@@ -6,9 +6,7 @@ TEMPLATE = (pathlib.Path(__file__).parents[2] / "template.yaml").read_text()
 
 class TemplateSafetyTests(unittest.TestCase):
     def test_api_role_cannot_read_raw_object_bytes(self):
-        # Only the API function: the post-scan worker that follows it is allowed to read.
         api_policy = TEMPLATE.split("  RecordingApiFunction:", 1)[1].split("\n  MediaInspectionFunction:", 1)[0]
-        # Whole lines, so that s3:GetObjectVersionTagging does not match.
         self.assertNotIn("- s3:GetObject\n", api_policy)
         self.assertNotIn("- s3:GetObjectVersion\n", api_policy)
 
@@ -23,10 +21,18 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("- dynamodb:Scan", TEMPLATE)
         self.assertIn("- dynamodb:GetItem", TEMPLATE)
         self.assertIn("- dynamodb:UpdateItem", TEMPLATE)
-        self.assertIn("- s3:ListBucket", TEMPLATE)
+        self.assertIn("- s3:ListBucketVersions", TEMPLATE)
         self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
         reconciliation_policy = TEMPLATE.split("  UploadReconciliationFunction:", 1)[1].split("  RecordingApiFunction:", 1)[0]
-        self.assertIn("- s3:GetObjectVersion", reconciliation_policy)
+        s3_actions = [
+            line.strip()
+            for line in reconciliation_policy.splitlines()
+            if line.strip().startswith("- s3:")
+        ]
+        self.assertNotIn("- s3:DeleteObject", s3_actions)
+        self.assertNotIn("- s3:GetObject", s3_actions)
+        self.assertNotIn("- s3:GetObjectVersion", s3_actions)
+        self.assertIn("- s3:GetObjectVersionTagging", s3_actions)
         self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
     def test_recording_api_role_uses_minimum_dynamodb_and_s3_actions(self):
@@ -39,7 +45,7 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertNotIn("s3:DeleteObjectVersion", api_policy)
         for action in ("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"):
             self.assertIn(f"- {action}", api_policy)
-        for action in ("s3:AbortMultipartUpload", "s3:ListMultipartUploadParts", "s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"):
+        for action in ("s3:AbortMultipartUpload", "s3:ListMultipartUploadParts", "s3:PutObject"):
             self.assertIn(f"- {action}", api_policy)
 
     def test_authenticated_dataset_qa_route_is_exposed(self):

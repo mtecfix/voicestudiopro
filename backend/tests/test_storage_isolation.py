@@ -84,7 +84,7 @@ class PerUserStorageIsolationTests(unittest.TestCase):
         table = FakeTable(*items)
         storage = FakeS3()
         with mock.patch.object(app, "table", table), mock.patch.object(app, "s3", storage):
-            with mock.patch.object(storage, "list_objects_v2", wraps=storage.list_objects_v2) as listing:
+            with mock.patch.object(storage, "list_object_versions", wraps=storage.list_object_versions) as listing:
                 result = app.reconcile_handler({}, None)
 
         self.assertEqual(result["failed"], 1)
