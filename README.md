@@ -126,3 +126,29 @@ See [docs/](docs/PRODUCT_OVERVIEW.md) for the product overview, market research,
 ## Security
 
 Never commit voice recordings, transcripts, consent documents, credentials, actual AWS account identifiers, ARNs or production resource names. See [SECURITY.md](SECURITY.md).
+
+
+## Current implementation handoff — 2026-12-31
+
+### Active review stack
+
+- **PR #43**: post-scan-only media reads. This is the base for the current reconciliation work.
+- **PR #48**: rebased exact-version reconciliation. It removes reconciler raw-object reads, uses exact-key S3 version listings, and deletes every exact-key version and delete marker during consent cleanup. Its first backend CI run exposed one retry-semantics regression in `test_revocation_cleanup_retries_s3_delete_failure`. The implementation was corrected in commit `54ef1a95b4d954763dc04f1aab14bd1646a9e85b`: malformed/ambiguous version state is marked MANUAL_REVIEW, while transient AWS failures propagate so the scheduled reconciler can retry. A fresh CI run on that commit is still required.
+- **PR #49**: operating-cost guardrails, currently based on an earlier PR #48 head. Rebase/refresh it before treating it as mergeable or validated.
+- **PR #47**: indexed reconciliation design. The design is now included in this branch as `docs/INDEXED_RECONCILIATION_DESIGN.md`.
+
+### Next engineering sequence
+
+1. Get fresh backend, frontend, container-build, and secret-scan CI on the latest PR #48 head. Fix every failure before implementation proceeds.
+2. Keep scan-based reconciliation authoritative while adding GSI1 work keys and GSI2 owner-scoped consent-to-assets keys. Do not switch off Scan until a resumable backfill and scan/index parity evidence show that older and terminal assets are discoverable.
+3. Add state-transition tests proving index membership is atomic: recoverable states add work keys; terminal states remove them; revocation work remains discoverable until cleanup is verified or explicitly placed in manual review.
+4. Add bounded, paginated index queries, stable invocation cutoff, item/time budgets, retry backoff, and consumed-capacity/oldest-work telemetry.
+5. Compare scan and index candidates in shadow mode using synthetic fixtures, including multiple historical S3 versions and cross-owner consent IDs.
+6. Only after CI and non-production parity, remove Scan permission in a separate reviewed step. AWS deployment/index creation requires explicit account, region, stack and spend approval.
+
+### Cost and safety gates
+
+- Treat cost per successful generated audio minute as the primary variable-cost metric.
+- Preserve per-user and global quotas, bounded retries/runtime/concurrency, scale-to-zero GPU inference, and per-job cost attribution.
+- Do not enable GuardDuty Malware Protection, create AWS resources, deploy, or start paid inference without explicit approval and a spending ceiling.
+- Do not merge unreviewed PRs. No local test run is claimed unless commands and results are recorded by an execution environment.
