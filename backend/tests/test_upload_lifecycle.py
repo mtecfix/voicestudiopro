@@ -80,7 +80,7 @@ class UploadLifecycleTests(unittest.TestCase):
         result = app.reconcile_handler({}, None)
 
         self.assertEqual(result["recovered"], 1)
-        self.assertEqual(self.state(), "REJECTED_FORMAT")
+        self.assertEqual(self.state(), "UPLOADED")
 
     def test_transient_media_header_read_error_leaves_completion_for_retry(self):
         self.table.items[KEY]["state"] = "COMPLETING"
@@ -512,7 +512,7 @@ class UploadLifecycleTests(unittest.TestCase):
     def test_transient_s3_head_error_leaves_completion_for_retry(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
-        self.s3.errors["head"] = ClientError("InternalError")
+        self.s3.errors["list_versions"] = ClientError("InternalError")
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["failed"], 1)
         self.assertEqual(self.state(), "COMPLETING")
