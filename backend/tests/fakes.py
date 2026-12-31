@@ -125,6 +125,7 @@ class FakeS3:
         self._maybe_fail("complete")
         self.completed.append(kwargs["UploadId"])
         self.completed_parts.append(copy.deepcopy(kwargs["MultipartUpload"]["Parts"]))
+        return {"VersionId": "version-1"}
 
     def list_objects_v2(self, **kwargs):
         if not self.object_exists:
