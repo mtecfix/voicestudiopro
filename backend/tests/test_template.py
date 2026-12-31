@@ -24,10 +24,15 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertIn("- s3:ListBucketVersions", TEMPLATE)
         self.assertIn("- s3:DeleteObjectVersion", TEMPLATE)
         reconciliation_policy = TEMPLATE.split("  UploadReconciliationFunction:", 1)[1].split("  RecordingApiFunction:", 1)[0]
-        self.assertNotIn("- s3:DeleteObject\n", reconciliation_policy)
-        self.assertNotIn("- s3:GetObject\n", reconciliation_policy)
-        self.assertNotIn("- s3:GetObjectVersion\n", reconciliation_policy)
-        self.assertIn("- s3:GetObjectVersionTagging", reconciliation_policy)
+        s3_actions = [
+            line.strip()
+            for line in reconciliation_policy.splitlines()
+            if line.strip().startswith("- s3:")
+        ]
+        self.assertNotIn("- s3:DeleteObject", s3_actions)
+        self.assertNotIn("- s3:GetObject", s3_actions)
+        self.assertNotIn("- s3:GetObjectVersion", s3_actions)
+        self.assertIn("- s3:GetObjectVersionTagging", s3_actions)
         self.assertIn("s3:prefix: raw/*", TEMPLATE)
 
     def test_recording_api_role_uses_minimum_dynamodb_and_s3_actions(self):
