@@ -52,6 +52,19 @@ def build_asset_object_key(owner_id, session_id, asset_id):
     return f"raw/{owner_id}/{session_id}/{asset_id}"
 
 
+def consent_asset_index_keys(owner_id, consent_id, asset_id):
+    """Return owner-scoped GSI keys linking a consent record to its assets."""
+    user_storage_prefix(owner_id)
+    if not isinstance(consent_id, str) or not UUID_SEGMENT_RE.fullmatch(consent_id):
+        raise ValueError("Consent identifier is invalid.")
+    if not isinstance(asset_id, str) or not UUID_SEGMENT_RE.fullmatch(asset_id):
+        raise ValueError("Asset identifier is invalid.")
+    return {
+        "GSI2PK": f"USER#{owner_id}#CONSENT#{consent_id}",
+        "GSI2SK": f"ASSET#{asset_id}",
+    }
+
+
 def owned_asset_object_key(owner_id, asset):
     """Validate a persisted key against all three authenticated ownership fields."""
     if not isinstance(asset, dict):
@@ -899,7 +912,8 @@ def handler(event, context):
                     Item={
                         "pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}",
                         "entityType": "ASSET", "assetId": asset_id,
-                        "sessionId": session_id, "segmentId": segment_id,
+                        "sessionId": session_id, "consentId": session["consentId"], "segmentId": segment_id,
+                        **consent_asset_index_keys(uid, session["consentId"], asset_id),
                         "objectKey": object_key, "uploadId": upload["UploadId"],
                         "contentType": content_type, "expectedSizeBytes": expected_size,
                         "partCount": part_count, "state": "UPLOAD_PENDING",
