@@ -119,6 +119,19 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 
 **Blocked on:** human security/legal review, approved vendor terms, verified non-production evidence, and explicit production-launch authorization.
 
+
+### PR #42 — Remove pre-scan application object-read access
+
+- Replace API pre-scan `HeadObject` and bounded object-body signature reads with validation from persisted upload intent, authoritative multipart part listings, and the `CompleteMultipartUpload` response's exact VersionId.
+- Replace reconciler pre-scan `HeadObject`/body reads with paginated, exact-key S3 object-version listing. Fail closed on ambiguous version history; preserve exact-version deletion.
+- Move signature/content-type validation into the isolated inspection worker after it confirms the exact version has a clean GuardDuty scan tag and downloads that version.
+- Remove raw-object read actions from API and reconciler roles; use narrowly prefix-scoped `s3:ListBucketVersions` for recovery. Keep exact-version object reads only on the worker role.
+- Add template and behavior regression tests for no pre-scan reads, version recovery, ambiguous histories, and worker-side signature validation.
+
+**Exit:** no API or reconciler code path retrieves raw object bytes before malware scan; only the isolated worker downloads an exact version after a clean scan tag. S3 TBAC remains a separate deployment policy gate and must be validated with GuardDuty in an authorized non-production account before enabling.
+
+**Design:** [S3 malware-scan read boundary](S3_MALWARE_READ_BOUNDARY.md).
+
 ## Rules across all PRs
 
 - Keep synthetic test media only. Never commit recordings, transcripts, identity documents, credentials or production logs.
