@@ -127,14 +127,23 @@ class FakeS3:
         self.completed_parts.append(copy.deepcopy(kwargs["MultipartUpload"]["Parts"]))
         return {"VersionId": "version-1"}
 
-    def list_objects_v2(self, **kwargs):
+    def list_object_versions(self, **kwargs):
+        self._maybe_fail("list_versions")
         if not self.object_exists:
-            return {"Contents": []}
-        return {"Contents": [{"Key": kwargs["Prefix"]}]}
+            return {"Versions": [], "DeleteMarkers": [], "IsTruncated": False}
+        return {
+            "Versions": [{
+                "Key": kwargs["Prefix"], "VersionId": "version-1",
+                "Size": 4096, "IsLatest": True,
+            }],
+            "DeleteMarkers": [], "IsTruncated": False,
+        }
 
     def delete_object(self, **kwargs):
         self._maybe_fail("delete")
         self.deleted.append((kwargs["Key"], kwargs.get("VersionId")))
+        if kwargs.get("VersionId") == "version-1":
+            self.object_exists = False
 
     def get_object_tagging(self, **kwargs):
         self._maybe_fail("tagging")
