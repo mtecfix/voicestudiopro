@@ -20,11 +20,13 @@ try:
     from .media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from .media_inspection import InvalidInspectionJob, parse_sqs_record
     from .media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
+    from .media_signature import validate_media_file_signature
 except ImportError:  # direct module import in the existing unittest harness
     from media_acoustic_qa import AcousticQaError, AcousticQaResult, inspect_acoustic_quality
     from media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from media_inspection import InvalidInspectionJob, parse_sqs_record
     from media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
+    from media_signature import validate_media_file_signature
 
 
 class InspectionAuthorizationError(RuntimeError):
@@ -265,6 +267,19 @@ def process_inspection_job(
         raise InspectionMalwareBlocked("The exact object version requires malware scan review.")
     path = _read_versioned_object(s3, job, limits.max_file_bytes, temp_dir=temp_dir)
     try:
+        if not validate_media_file_signature(asset.get("contentType"), path):
+            target_state = "MEDIA_QA_FAILED"
+            error_code = "MEDIA_SIGNATURE_MISMATCH"
+            qa = {
+                "schemaVersion": 2,
+                "objectVersionId": job.version_id,
+                "technical": None,
+                "acoustic": None,
+                "result": "FAILED",
+            }
+            _authorize_job(table, job)
+            _commit_result(table, job, consent["consentId"], target_state, qa, error_code)
+            return {"assetId": job.asset_id, "state": target_state, "errorCode": error_code}
         try:
             inspection = decoder(path, limits)
             technical = {

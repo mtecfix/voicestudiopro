@@ -42,7 +42,7 @@ class FakeBody:
 
 
 class FakeS3:
-    def __init__(self, data=b"synthetic-media", version=VERSION, declared_size=None):
+    def __init__(self, data=b"\x1a\x45\xdf\xa3synthetic-media", version=VERSION, declared_size=None):
         self.data = data
         self.version = version
         self.declared_size = len(data) if declared_size is None else declared_size
@@ -193,6 +193,21 @@ class MediaWorkerTests(unittest.TestCase):
             self.assertEqual(s3.calls[0]["VersionId"], VERSION)
             self.assertEqual(table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]["state"], "MEDIA_QA_PASSED")
             self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_invalid_container_signature_fails_before_decoder(self):
+        table = make_table()
+        s3 = FakeS3(data=b"not-a-webm-container")
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        with tempfile.TemporaryDirectory() as directory:
+            result = process_inspection_job(
+                make_job(), table, s3, BUCKET, LIMITS,
+                decoder=decoder, acoustic_analyzer=good_acoustic, temp_dir=directory,
+            )
+        self.assertEqual(result["state"], "MEDIA_QA_FAILED")
+        self.assertEqual(result["errorCode"], "MEDIA_SIGNATURE_MISMATCH")
+        decoder.assert_not_called()
+        asset = table.items[(f"USER#{OWNER}", f"ASSET#{ASSET}")]
+        self.assertEqual(asset["mediaQaErrorCode"], "MEDIA_SIGNATURE_MISMATCH")
 
     def test_rejects_wrong_bucket_before_s3_access(self):
         table = make_table()

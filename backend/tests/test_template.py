@@ -5,8 +5,12 @@ TEMPLATE = (pathlib.Path(__file__).parents[2] / "template.yaml").read_text()
 
 
 class TemplateSafetyTests(unittest.TestCase):
-    def test_function_can_read_uploaded_objects(self):
-        self.assertIn("- s3:GetObject", TEMPLATE)
+    def test_api_role_cannot_read_raw_object_bytes(self):
+        # Only the API function: the post-scan worker that follows it is allowed to read.
+        api_policy = TEMPLATE.split("  RecordingApiFunction:", 1)[1].split("\n  MediaInspectionFunction:", 1)[0]
+        # Whole lines, so that s3:GetObjectVersionTagging does not match.
+        self.assertNotIn("- s3:GetObject\n", api_policy)
+        self.assertNotIn("- s3:GetObjectVersion\n", api_policy)
 
     def test_self_sign_up_is_off_by_default(self):
         self.assertIn("AllowSelfSignUp:\n    Type: String\n    Default: 'false'", TEMPLATE)

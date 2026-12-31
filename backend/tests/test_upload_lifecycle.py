@@ -64,13 +64,13 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertFalse(app.validate_media_signature("audio/webm", b"not a media file"))
         self.assertFalse(app.validate_media_signature("audio/mp4", b"\x00\x00\x00\x18free"))
 
-    def test_completion_rejects_mismatched_container_signature(self):
+    def test_completion_does_not_read_raw_object_before_malware_scan(self):
         self.s3.media_header = b"not an audio container"
         status, payload = self.call(COMPLETE)
-        self.assertEqual(status, 400)
-        self.assertEqual(payload["error"]["code"], "MEDIA_SIGNATURE_MISMATCH")
-        self.assertEqual(self.state(), "REJECTED_FORMAT")
-        self.assertEqual(self.s3.last_get_range, "bytes=0-63")
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["versionId"], "version-1")
+        self.assertEqual(self.state(), "UPLOADED")
+        self.assertFalse(hasattr(self.s3, "last_get_range"))
 
     def test_stale_completion_recovery_also_checks_media_signature(self):
         self.table.items[KEY]["state"] = "COMPLETING"
@@ -136,7 +136,7 @@ class UploadLifecycleTests(unittest.TestCase):
             "PartNumber": 1, "ETag": '"0123456789abcdef0123456789abcdef"'
         }]])
         self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
-        self.assertEqual(self.s3.last_get_version, "version-1")
+        self.assertFalse(hasattr(self.s3, "last_get_version"))
         self.assertEqual(len(self.queue.messages), 1)
         queued = json.loads(self.queue.messages[0]["MessageBody"])
         self.assertEqual(queued["ownerId"], "user-1")
@@ -201,17 +201,12 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "BLOCKED")
         self.assertEqual(self.queue.messages, [])
 
-    def test_missing_s3_version_is_rejected_without_enqueuing(self):
-        self.s3.head_object = lambda **_: {
-            "ContentLength": 4096,
-            "ContentType": "audio/webm",
-            "Metadata": {"session-id": self.table.items[KEY]["sessionId"], "asset-id": ASSET},
-        }
+    def test_completion_uses_version_returned_by_multipart_completion(self):
+        self.s3.head_object = lambda **_: (_ for _ in ()).throw(AssertionError("HeadObject must not be called"))
         status, payload = self.call(COMPLETE)
-        self.assertEqual(status, 400)
-        self.assertEqual(payload["error"]["code"], "MEDIA_VERSION_MISSING")
-        self.assertEqual(self.state(), "REJECTED_METADATA")
-        self.assertEqual(self.queue.messages, [])
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["versionId"], "version-1")
+        self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
 
     def test_completion_rejects_missing_s3_parts_without_completing(self):
         self.s3.parts = []
@@ -221,6 +216,14 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(payload["error"]["missingPartNumbers"], [1])
         self.assertEqual(self.s3.completed, [])
         self.assertEqual(self.state(), "UPLOAD_PENDING")
+
+    def test_completion_rejects_part_total_that_differs_from_upload_intent(self):
+        self.s3.parts[0]["Size"] = 2048
+        status, payload = self.call(COMPLETE)
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"]["code"], "MEDIA_SIZE_MISMATCH")
+        self.assertEqual(self.s3.completed, [])
+        self.assertEqual(self.state(), "REJECTED_SIZE")
 
     def test_concurrent_cancellations_both_succeed(self):
         inner = []
