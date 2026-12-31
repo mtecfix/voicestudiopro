@@ -72,20 +72,21 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "UPLOADED")
         self.assertFalse(hasattr(self.s3, "last_get_range"))
 
-    def test_stale_completion_recovery_also_checks_media_signature(self):
+    def test_stale_completion_recovery_does_not_read_raw_object(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
-        self.s3.media_header = b"not an audio container"
+        self.s3.head_object = lambda **_: (_ for _ in ()).throw(AssertionError("HeadObject must not be called"))
+        self.s3.get_object = lambda **_: (_ for _ in ()).throw(AssertionError("GetObject must not be called"))
 
         result = app.reconcile_handler({}, None)
 
         self.assertEqual(result["recovered"], 1)
-        self.assertEqual(self.state(), "REJECTED_FORMAT")
+        self.assertEqual(self.state(), "UPLOADED")
 
-    def test_transient_media_header_read_error_leaves_completion_for_retry(self):
+    def test_transient_version_listing_error_leaves_completion_for_retry(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
-        self.s3.errors["get"] = ClientError("InternalError")
+        self.s3.errors["list_versions"] = ClientError("InternalError")
 
         result = app.reconcile_handler({}, None)
 
@@ -419,12 +420,54 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.s3.aborted, ["up-1"])
         self.assertEqual(self.s3.deleted, [])
 
+    def test_version_lookup_paginates_and_filters_prefix_collisions(self):
+        key = self.table.items[KEY]["objectKey"]
+        calls = []
+        def listing(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return {
+                    "Versions": [{"Key": key + "-collision", "VersionId": "other", "Size": 9, "IsLatest": True}],
+                    "DeleteMarkers": [], "IsTruncated": True,
+                    "NextKeyMarker": key, "NextVersionIdMarker": "older-version",
+                }
+            return {
+                "Versions": [{"Key": key, "VersionId": "exact-version", "Size": 4096, "IsLatest": True}],
+                "DeleteMarkers": [], "IsTruncated": False,
+            }
+        self.s3.list_object_versions = listing
+
+        result = app.find_current_object_version(key)
+
+        self.assertEqual(result, {"versionId": "exact-version", "size": 4096})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["KeyMarker"], key)
+        self.assertEqual(calls[1]["VersionIdMarker"], "older-version")
+
+    def test_version_lookup_returns_none_for_latest_delete_marker(self):
+        key = self.table.items[KEY]["objectKey"]
+        self.s3.list_object_versions = lambda **_: {
+            "Versions": [{"Key": key, "VersionId": "old-version", "Size": 4096, "IsLatest": False}],
+            "DeleteMarkers": [{"Key": key, "VersionId": "delete-version", "IsLatest": True}],
+            "IsTruncated": False,
+        }
+        self.assertIsNone(app.find_current_object_version(key))
+
+    def test_version_lookup_fails_closed_when_listing_has_no_latest_marker(self):
+        key = self.table.items[KEY]["objectKey"]
+        self.s3.list_object_versions = lambda **_: {
+            "Versions": [{"Key": key, "VersionId": "version-1", "Size": 4096}],
+            "DeleteMarkers": [], "IsTruncated": False,
+        }
+        with self.assertRaises(RuntimeError):
+            app.find_current_object_version(key)
+
     def test_cleanup_helper_marks_unversioned_existing_object_for_manual_review(self):
         asset = self.table.items[KEY]
         asset["state"] = "MEDIA_QA_FAILED"
-        self.s3.head_object = lambda **_: {
-            "ContentLength": 4096, "ContentType": "audio/webm",
-            "Metadata": {"session-id": SESSION, "asset-id": ASSET},
+        self.s3.list_object_versions = lambda **kwargs: {
+            "Versions": [{"Key": kwargs["Prefix"], "Size": 4096, "IsLatest": True}],
+            "DeleteMarkers": [], "IsTruncated": False,
         }
         session = self.table.items[("USER#user-1", f"SESSION#{SESSION}")]
 
@@ -437,9 +480,9 @@ class UploadLifecycleTests(unittest.TestCase):
 
     def test_revocation_cleanup_marks_unversioned_existing_object_for_manual_review(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_FAILED"
-        self.s3.head_object = lambda **_: {
-            "ContentLength": 4096, "ContentType": "audio/webm",
-            "Metadata": {"session-id": SESSION, "asset-id": ASSET},
+        self.s3.list_object_versions = lambda **kwargs: {
+            "Versions": [{"Key": kwargs["Prefix"], "Size": 4096, "IsLatest": True}],
+            "DeleteMarkers": [], "IsTruncated": False,
         }
         revocation_key = ("USER#user-1", "REVOCATION#44444444-4444-4444-4444-444444444444")
         self.table.items[revocation_key] = {"pk": revocation_key[0], "sk": revocation_key[1], "entityType": "CONSENT_REVOCATION", "consentId": "44444444-4444-4444-4444-444444444444", "cleanupState": "REQUESTED"}
@@ -510,10 +553,10 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "CONSENT_REVOKED")
         self.assertEqual(self.s3.deleted, [(self.table.items[KEY]["objectKey"], "version-1")])
 
-    def test_transient_s3_head_error_leaves_completion_for_retry(self):
+    def test_transient_s3_version_listing_error_leaves_completion_for_retry(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
-        self.s3.errors["head"] = ClientError("InternalError")
+        self.s3.errors["list_versions"] = ClientError("InternalError")
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["failed"], 1)
         self.assertEqual(self.state(), "COMPLETING")
@@ -528,9 +571,10 @@ class UploadLifecycleTests(unittest.TestCase):
     def test_stale_completion_with_invalid_object_is_rejected(self):
         self.table.items[KEY]["state"] = "COMPLETING"
         self.table.items[KEY]["updatedAt"] = "2020-01-01T00:00:00+00:00"
-        self.s3.head_object = lambda **_: {"ContentLength": 12, "ContentType": "audio/webm",
-                                           "Metadata": {"session-id": app.SESSION if hasattr(app, "SESSION") else "11111111-1111-1111-1111-111111111111",
-                                                        "asset-id": "33333333-3333-3333-3333-333333333333"}}
+        self.s3.list_object_versions = lambda **kwargs: {
+            "Versions": [{"Key": kwargs["Prefix"], "VersionId": "version-1", "Size": 12, "IsLatest": True}],
+            "DeleteMarkers": [], "IsTruncated": False,
+        }
         result = app.reconcile_handler({}, None)
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(self.state(), "REJECTED_SIZE")
