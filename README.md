@@ -4,12 +4,14 @@ A consent-first, provider-neutral voice capture and profile-management platform 
 
 ## Current implementation
 
-The `feat/react-mvp-foundation` branch contains the first React + TypeScript browser prototype:
-- Explicit speaker authorization screen.
+The `main` branch contains the React + TypeScript recording foundation:
+- Explicit speaker authorization and purpose-scoped consent.
 - Microphone setup and permission handling.
-- Guided segment-based recording.
-- Local playback and retakes.
-- Session review and responsive styling.
+- Guided segment-based recording, local playback and retakes.
+- Authenticated recording sessions and private multipart S3 uploads.
+- Session review, upload recovery and preliminary quality/completeness feedback.
+
+This is an early foundation, not the complete VoiceStudio Pro product. See the current product definition and known gaps below.
 
 ## Run the prototype
 
@@ -31,19 +33,41 @@ Requirements: Node.js 20+.
 - Authenticated session-status API with pagination and response-field allowlisting.
 - Pending-upload cancellation with conditional DynamoDB transitions and S3 abort.
 - First-pass browser-local audio signal advisories.
-- Frontend audio-quality unit tests, a Playwright browser E2E foundation, backend unit tests, and GitHub Actions for frontend typecheck/build, both frontend test layers, backend tests and secret scanning (the browser suite is being added in the current open PR).
+- Frontend audio-quality unit tests, Playwright browser E2E tests, backend unit tests, and GitHub Actions for frontend typecheck/build, frontend tests, backend tests and secret scanning.
 
-The latest checked CI on PR #8 succeeded, including the Vitest audio-quality suite and backend/secret checks. PR #7 (upload completion reconciliation), PR #8 (frontend unit tests), and the browser E2E work are open pull requests and are not yet merged into main. The Playwright suite uses synthetic browser media mocks; it does not test real microphone hardware, deployed Cognito, AWS, or provider services. Backend tests cover request validation, consent checks, safe session status, upload cancellation, race cases and infrastructure-template safeguards.
+PRs #7–#14 are merged into `main`. They deliver stale-upload recovery, frontend unit tests, browser E2E coverage, resumable multipart uploads, browser upload recovery, server-side container-signature checks and dataset segment-completeness reporting. The Playwright suite uses synthetic browser media mocks; it does not test real microphone hardware, deployed Cognito, AWS or provider services. Backend tests cover request validation, consent checks, safe session status, upload cancellation, upload lifecycle/race cases and infrastructure-template safeguards.
+
+Current open draft PRs:
+- [PR #15 — Define per-user storage isolation](https://github.com/mtecfix/voicestudiopro/pull/15): Application CI and secret scan passed; security review and non-production integration tests remain required.
+- [PR #16 — Enforce owner-scoped media storage keys](https://github.com/mtecfix/voicestudiopro/pull/16): first backend CI run failed on two stale fixtures; [PR #17](https://github.com/mtecfix/voicestudiopro/pull/17) fixed them and its full CI passed.
+- [PR #18 — Refresh this development handoff](https://github.com/mtecfix/voicestudiopro/pull/18) and [PR #19 — Align product overview to accepted scope](https://github.com/mtecfix/voicestudiopro/pull/19): independent documentation-only drafts against main.
+- [PR #20 — Add two-user upload-route isolation tests](https://github.com/mtecfix/voicestudiopro/pull/20): Application CI and secret scan passed.
+- [PR #21 — Reject corrupted persisted keys on resume/complete](https://github.com/mtecfix/voicestudiopro/pull/21): Application CI and secret scan passed.
+- [PR #22 — Validate reconciliation asset sort keys](https://github.com/mtecfix/voicestudiopro/pull/22): initial CI exposed an incomplete test fixture; the fixture was corrected. The latest backend job passed and frontend CI is still running.
+- [PR #23 — Narrow API Lambda IAM permissions](https://github.com/mtecfix/voicestudiopro/pull/23): replaces broad DynamoDB CRUD and unnecessary API-role S3 delete permissions with explicit actions. The changes passed backend CI as part of descendant PR #27's full Application CI.
+- [PR #24 — Reject cross-user upload intent creation](https://github.com/mtecfix/voicestudiopro/pull/24): adds a two-user test proving a foreign caller cannot start an S3 multipart upload against another user's session. Its backend and secret scan passed; the same change is covered by descendant PR #27's full passing CI.
+- [PR #25 — Validate the SAM template in CI](https://github.com/mtecfix/voicestudiopro/pull/25): adds `cfn-lint template.yaml` to backend CI; cfn-lint, backend tests and frontend build/unit tests passed, with Playwright E2E still running at the last check.
+- [PR #26 — Reconcile the implementation PR plan and decoder gates](https://github.com/mtecfix/voicestudiopro/pull/26): updates the stale PR sequence and clarifies decoder runtime assumptions and deployment gates.
+- [PR #27 — Define the media-inspection job contract](https://github.com/mtecfix/voicestudiopro/pull/27): adds strict, versioned queue-message validation and synthetic tests; full Application CI and secret scan passed, including 94 backend tests and Playwright E2E. It does not yet deploy a worker or decode media. Tracked in Linear as [MET-93](https://linear.app/metrotec/issue/MET-93).
+- [PR #28 — Add bounded FFmpeg inspection runner](https://github.com/mtecfix/voicestudiopro/pull/28): adds a shell-free local-file probe and full-decode component with resource limits, synthetic unit tests and a real synthetic-WAV FFmpeg integration test; full Application CI and Secret scan passed. Tracked in Linear as [MET-94](https://linear.app/metrotec/issue/MET-94).
+- [PR #29 — Add consent-aware media inspection worker core](https://github.com/mtecfix/voicestudiopro/pull/29): verifies tenant ownership, active capture consent, no revocation, and the persisted S3 object version; downloads with a byte cap, decodes, commits QA state transactionally and handles duplicate SQS deliveries idempotently. Full Application CI and Secret scan passed after fixture corrections. It is not yet deployed. Tracked in Linear as [MET-95](https://linear.app/metrotec/issue/MET-95).
+- [PR #30 — Persist S3 version and enqueue media inspection](https://github.com/mtecfix/voicestudiopro/pull/30): stores the exact S3 VersionId, validates the same version, adds encrypted SQS queue/DLQ resources, and retries pending dispatch from scheduled reconciliation after transient send failures. Producer-only; no consumer deployed. Full Application CI passed: cfn-lint, backend (122 tests), frontend build/unit and Playwright E2E. Secret scan passed on the initial PR commit. Tracked in Linear as [MET-96](https://linear.app/metrotec/issue/MET-96).
+- [PR #31 — Package and wire the media inspection worker](https://github.com/mtecfix/voicestudiopro/pull/31): adds a pinned LGPL FFmpeg/ffprobe Lambda container, SQS event source mapping, partial-batch failure handling and bounded runtime resources. Full Application CI and Secret scan passed, including checksum verification, in-container synthetic WAV decode, cfn-lint, 122 backend tests and Playwright E2E. FFmpeg license review is still required before deployment. Tracked in Linear as [MET-97](https://linear.app/metrotec/issue/MET-97).
+- [PR #32 — Reconcile media cleanup after consent revocation](https://github.com/mtecfix/voicestudiopro/pull/32): scheduled reconciliation aborts multipart uploads and deletes only the exact persisted S3 object version after revocation; legacy objects without a verifiable version are marked for manual review. Full Application CI and Secret scan passed, including cfn-lint, 130 backend tests, container smoke test and frontend E2E. Tracked in Linear as [MET-98](https://linear.app/metrotec/issue/MET-98).
+- [PR #33 — Add speech-presence and acoustic QA](https://github.com/mtecfix/voicestudiopro/pull/33): adds WebRTC VAD, silence/clipping metrics and requires acoustic QA to pass before assets become eligible. Thresholds are provisional and need a consented evaluation corpus. Full Application CI and Secret scan passed, including in-container VAD smoke test, 141 backend tests and frontend E2E. Malware scanning remains a separate unfinished gate. Tracked in Linear as [MET-99](https://linear.app/metrotec/issue/MET-99).
+- [PR #34 — Gate processing on GuardDuty malware scan results](https://github.com/mtecfix/voicestudiopro/pull/34): requires the exact S3 object version to have `GuardDutyMalwareScanStatus=NO_THREATS_FOUND` before dispatch/download; threat results are quarantined and failed/unsupported scans require manual review. Full Application CI and Secret scan passed, including cfn-lint, container smoke test, 158 backend tests and frontend E2E. GuardDuty is not enabled; it is a metered deployment decision requiring approval and a spending ceiling. Tracked in Linear as [MET-100](https://linear.app/metrotec/issue/MET-100).
+- [PR #35 — Make consent revocation idempotent under concurrency](https://github.com/mtecfix/voicestudiopro/pull/35): handles the conditional-write race when duplicate revocation requests arrive concurrently and returns the durable winning revocation. Adds foreign-user revocation isolation and concurrency regression tests. Secret scan passed; Application CI is running. Tracked in Linear as [MET-101](https://linear.app/metrotec/issue/MET-101).
+- [PR #36 — Fix segment QA completeness and test tenant boundaries](https://github.com/mtecfix/voicestudiopro/pull/36): adds negative tests proving foreign consent cannot create a session and foreign session QA cannot query assets. Also counts `MEDIA_QA_PASSED` as complete and maps failed/quarantined/manual-review media to retake-required; the worker's new states previously made successful segments disappear from the completeness report. CI is pending on the latest head. Tracked in Linear as [MET-102](https://linear.app/metrotec/issue/MET-102) and [MET-103](https://linear.app/metrotec/issue/MET-103).
+
+The storage-isolation/security chain is #15 → #16 → #17 → #20 → #21 → #22 → #23. PRs #18 and #19 are independent documentation drafts. All remain unmerged and require review; passing CI does not replace security review or AWS integration validation.
 
 ### Important known gaps
 
-- Browser E2E and frontend unit-test suites are implemented in open PRs #8 and #9; they are not part of `main` until merged.
 - No live AWS deployment or verified end-to-end Cognito/S3 environment test.
-- PR #7 adds scheduled recovery for stale upload completions; PR #10 adds stale cancellation recovery. Both remain separate review branches until merged.
-- PR #11 adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion.
-- PR #12 adds opt-in, user-scoped IndexedDB retention for pending audio, 24-hour expiry on next app open, a signed-in recovery panel, missing-part retry, and explicit local-copy removal. Local copies are not separately encrypted and are cleared on sign-out when browser storage is available.
-- PR #13 adds bounded server-side signature checks for WebM, MP4, MPEG and WAV during completion and stale-completion recovery. It does not decode or malware-scan media.
-- PR #14 (this branch, stacked on PR #13) adds an authenticated four-segment completeness report and displays coverage, pending, missing, retake and duplicate segment states. It explicitly does not claim acoustic QA.
+- The main branch includes resumable upload, browser recovery, server-side container-signature checks and a four-segment completeness report. These are preliminary safeguards, not full media/acoustic QA.
+- Browser recovery uses opt-in, user-scoped IndexedDB retention for pending audio, 24-hour expiry on next app open, a signed-in recovery panel, missing-part retry and explicit local-copy removal. Local copies are not separately encrypted and are cleared on sign-out when browser storage is available.
+- Container validation checks bounded signatures for WebM, MP4, MPEG and WAV. It does not decode media, malware-scan it or assess speech presence.
+- Dataset completeness reports coverage, pending, missing, retake and duplicate segment states; it is not acoustic QA.
 - End-to-end checksum/integrity verification is not implemented.
 - Uploaded media is checked for size, declared content type, object metadata and a bounded 64-byte container signature. It is not decoded, malware-scanned or assessed for speech presence.
 - No asynchronous decoder-backed media QA, malware scanning, speech-presence analysis or full quarantine workflow.
@@ -54,12 +78,13 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 
 ### Immediate next steps
 
-1. **Review the stacked PRs in dependency order.** PR #7 is the base for #10; PR #8 is the base for #9. PR #11 is stacked on #10. Merge only after reviewing each PR and its passing CI.
-2. **Validate browser-side upload recovery in a real browser.** PR #12 has unit tests for IndexedDB ownership/expiry and missing-part upload logic; add E2E coverage for page reload, signed-in account isolation, interrupted network requests, expired URLs, consent revocation and discard behavior.
-4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
-5. **Complete decoder-backed media inspection.** Add bounded decoding, duration/codec/sample-rate/channel extraction, malware controls, quarantine and asynchronous acoustic QA. The current signature and completeness checks are preliminary only.
-6. **Complete consent revocation, retention, deletion and audit evidence.**
-7. **Only then implement provider-neutral voice profiles and approved provider integrations**, followed by video jobs, metering and production operations.
+1. **Finish the storage-isolation/security PR chain.** Confirm corrected #22 CI and latest #23 CI; complete review and merge only in dependency order after security review.
+2. **Close remaining authorization gaps.** Audit session status, asset creation, resume, completion, cancellation, reconciliation and consent routes; retain two-user negative tests and fail-closed persisted-key checks.
+3. **Validate IAM and infrastructure.** Confirm the API role is limited to GetItem/PutItem/UpdateItem/Query and required S3 multipart/read actions; keep Scan and version-aware deletion on the separate reconciliation worker role. Run SAM validation and policy checks.
+4. **Validate AWS safely.** Use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
+5. **Complete decoder-backed media inspection.** Add bounded decoding, duration/codec/sample-rate/channel extraction, malware controls, quarantine and asynchronous acoustic QA. Existing signature checks are not full inspection.
+6. **Complete consent revocation, retention, deletion verification and audit evidence.**
+7. **Then implement provider-neutral voice profiles and approved provider integrations**, followed by agent runtime, talking-head video, metering and production operations.
 
 ### Rules for the agent
 
@@ -70,7 +95,7 @@ The latest checked CI on PR #8 succeeded, including the Vitest audio-quality sui
 - Do not deploy production infrastructure, use live provider credentials/traffic, incur paid provider usage, merge unreviewed changes or launch publicly without explicit human approval.
 - Treat consent as a required authorization boundary. Never implement non-consensual cloning, impersonation, deception or provider-safeguard bypasses.
 
-**Current gate:** review the stacked upload-reliability and test PRs in dependency order, validate the new browser recovery flow in E2E tests, and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
+**Current gate:** complete review and CI for PRs #15–#17, add the remaining cross-user authorization tests, and validate the AWS foundation in an isolated non-production environment. Do not begin live provider integration or production deployment until the media-safety, consent, tenant-isolation and operational release gates are met.
 
 ## Documentation
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
