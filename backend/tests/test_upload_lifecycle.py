@@ -213,6 +213,9 @@ class UploadLifecycleTests(unittest.TestCase):
         status, payload = self.call(COMPLETE)
         self.assertEqual(status, 409)
         self.assertEqual(payload["error"]["code"], "UPLOAD_PARTS_INCOMPLETE")
+        self.assertEqual(payload["error"]["missingPartNumbers"], [1])
+        self.assertEqual(self.s3.completed, [])
+        self.assertEqual(self.state(), "UPLOAD_PENDING")
 
     def test_completion_rejects_part_total_that_differs_from_upload_intent(self):
         self.s3.parts[0]["Size"] = 2048
@@ -220,9 +223,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(payload["error"]["code"], "MEDIA_SIZE_MISMATCH")
         self.assertEqual(self.s3.completed, [])
-        self.assertEqual(payload["error"]["missingPartNumbers"], [1])
-        self.assertEqual(self.s3.completed, [])
-        self.assertEqual(self.state(), "UPLOAD_PENDING")
+        self.assertEqual(self.state(), "REJECTED_SIZE")
 
     def test_concurrent_cancellations_both_succeed(self):
         inner = []
