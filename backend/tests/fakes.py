@@ -26,6 +26,12 @@ class FakeTable:
         self.pages = None
         self.queries = []
 
+    def put_item(self, Item, **_):
+        key = (Item["pk"], Item["sk"])
+        if key in self.items:
+            raise ClientError("ConditionalCheckFailedException")
+        self.items[key] = copy.deepcopy(Item)
+
     def get_item(self, Key, **_):
         item = self.items.get((Key["pk"], Key["sk"]))
         return {"Item": copy.deepcopy(item)} if item else {}
