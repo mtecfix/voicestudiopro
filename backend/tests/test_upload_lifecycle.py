@@ -9,6 +9,7 @@ import app
 CANCEL = "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel"
 COMPLETE = "POST /recording-sessions/{sessionId}/assets/{assetId}/complete"
 RESUME = "POST /recording-sessions/{sessionId}/assets/{assetId}/resume"
+CREATE_ASSET = "POST /recording-sessions/{sessionId}/assets"
 PARTS = {"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"'}]}
 KEY = ("USER#user-1", f"ASSET#{ASSET}")
 
@@ -53,6 +54,24 @@ class UploadLifecycleTests(unittest.TestCase):
 
     def state(self):
         return self.table.items[KEY]["state"]
+
+    def test_new_asset_persists_owner_scoped_consent_index_keys(self):
+        status, payload = self.call(
+            CREATE_ASSET,
+            body={
+                "contentType": "audio/webm",
+                "expectedSizeBytes": 4096,
+                "segmentId": "segment-01",
+            },
+        )
+        self.assertEqual(status, 201)
+        asset = self.table.items[(f"USER#user-1", f"ASSET#{payload['assetId']}")]
+        self.assertEqual(asset["consentId"], "44444444-4444-4444-4444-444444444444")
+        self.assertEqual(
+            asset["GSI2PK"],
+            "USER#user-1#CONSENT#44444444-4444-4444-4444-444444444444",
+        )
+        self.assertEqual(asset["GSI2SK"], f"ASSET#{payload['assetId']}")
 
     def test_consent_asset_index_keys_are_owner_scoped(self):
         self.assertEqual(
