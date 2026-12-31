@@ -142,6 +142,8 @@ class FakeS3:
     def delete_object(self, **kwargs):
         self._maybe_fail("delete")
         self.deleted.append((kwargs["Key"], kwargs.get("VersionId")))
+        if kwargs.get("VersionId") == "version-1":
+            self.object_exists = False
 
     def get_object_tagging(self, **kwargs):
         self._maybe_fail("tagging")
