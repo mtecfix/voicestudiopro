@@ -907,7 +907,6 @@ def handler(event, context):
             if revoked:
                 return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "This consent record has been revoked."}})
             uploaded = {}
-            uploaded_parts = []
             marker = 0
             try:
                 while True:
@@ -920,7 +919,6 @@ def handler(event, context):
                         etag = part.get("ETag")
                         if 1 <= number <= int(asset["partCount"]) and isinstance(etag, str):
                             uploaded[number] = etag
-                            uploaded_parts.append(part)
                     if not page.get("IsTruncated"):
                         break
                     next_marker = page.get("NextPartNumberMarker")
@@ -1048,6 +1046,7 @@ def handler(event, context):
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
             # S3 is authoritative: never trust client-supplied ETags or part completion claims.
             uploaded = {}
+            uploaded_parts = []
             marker = 0
             try:
                 while True:
@@ -1059,6 +1058,7 @@ def handler(event, context):
                         number = int(part.get("PartNumber", 0))
                         etag = part.get("ETag")
                         if 1 <= number <= int(asset["partCount"]) and isinstance(etag, str):
+                            uploaded_parts.append(part)
                             uploaded[number] = etag
                     if not page.get("IsTruncated"):
                         break
