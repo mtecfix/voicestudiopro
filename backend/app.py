@@ -286,8 +286,11 @@ def find_current_object_version(object_key):
             raise RuntimeError("S3 returned an invalid object-version pagination marker.")
         key_marker, version_marker = next_key, next_version
 
-    latest = [item for item in versions + delete_markers if item.get("IsLatest") is True]
+    all_versions = versions + delete_markers
+    latest = [item for item in all_versions if item.get("IsLatest") is True]
     if not latest:
+        if all_versions:
+            raise RuntimeError("S3 object-version listing did not identify a current version.")
         return None
     if len(latest) != 1:
         raise RuntimeError("S3 returned an ambiguous latest object-version state.")
