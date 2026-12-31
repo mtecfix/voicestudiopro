@@ -65,6 +65,18 @@ def consent_asset_index_keys(owner_id, consent_id, asset_id):
     }
 
 
+def reconcile_asset_index_keys(asset_id, next_action_at):
+    """Return sparse global work-queue keys for an automated asset action."""
+    if not isinstance(asset_id, str) or not UUID_SEGMENT_RE.fullmatch(asset_id):
+        raise ValueError("Asset identifier is invalid.")
+    if not isinstance(next_action_at, str) or not next_action_at:
+        raise ValueError("Reconciliation timestamp is invalid.")
+    return {
+        "GSI1PK": "RECONCILE#ASSET",
+        "GSI1SK": f"{next_action_at}#{asset_id}",
+    }
+
+
 def owned_asset_object_key(owner_id, asset):
     """Validate a persisted key against all three authenticated ownership fields."""
     if not isinstance(asset, dict):
@@ -917,7 +929,7 @@ def handler(event, context):
                         "objectKey": object_key, "uploadId": upload["UploadId"],
                         "contentType": content_type, "expectedSizeBytes": expected_size,
                         "partCount": part_count, "state": "UPLOAD_PENDING",
-                        "createdAt": created, "expiresIn": int(datetime.now(timezone.utc).timestamp()) + 3600,
+                        "createdAt": created, **reconcile_asset_index_keys(asset_id, created), "expiresIn": int(datetime.now(timezone.utc).timestamp()) + 3600,
                     },
                     ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
                 )
