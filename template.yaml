@@ -244,6 +244,7 @@ Resources:
                 - s3:PutObject
                 # head_object and bounded signature reads require object read permission.
                 - s3:GetObject
+                - s3:GetObjectVersion
                 - s3:GetObjectVersionTagging
               Resource: !Sub '${MediaBucket.Arn}/raw/*'
       Events:

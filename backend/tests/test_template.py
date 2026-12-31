@@ -33,7 +33,7 @@ class TemplateSafetyTests(unittest.TestCase):
         self.assertNotIn("s3:DeleteObjectVersion", api_policy)
         for action in ("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"):
             self.assertIn(f"- {action}", api_policy)
-        for action in ("s3:AbortMultipartUpload", "s3:ListMultipartUploadParts", "s3:PutObject", "s3:GetObject"):
+        for action in ("s3:AbortMultipartUpload", "s3:ListMultipartUploadParts", "s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"):
             self.assertIn(f"- {action}", api_policy)
 
     def test_authenticated_dataset_qa_route_is_exposed(self):
