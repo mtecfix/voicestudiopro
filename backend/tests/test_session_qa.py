@@ -27,7 +27,9 @@ class SessionQaTests(unittest.TestCase):
     def set_assets(self, items):
         self.table.pages = [{"Items": items}]
 
-    def asset(self, number, state="UPLOADED", created="t1"):
+    # A segment is complete only after the asynchronous media QA worker passes it.
+    # UPLOADED remains a pending state and is covered explicitly below.
+    def asset(self, number, state="MEDIA_QA_PASSED", created="t1"):
         return {
             "pk": "USER#user-1",
             "sk": f"ASSET#asset-{number}",
@@ -50,7 +52,7 @@ class SessionQaTests(unittest.TestCase):
         ])
         self.assertEqual(report["scope"], "SEGMENT_COMPLETENESS_ONLY")
 
-    def test_all_required_segments_uploaded_are_ready_for_deeper_audio_qa(self):
+    def test_all_required_segments_passing_media_qa_are_ready_for_deeper_audio_qa(self):
         self.set_assets([self.asset(number) for number in range(1, 5)])
         status, report = self.call()
 
@@ -62,6 +64,67 @@ class SessionQaTests(unittest.TestCase):
             "duration", "codec", "sample_rate", "channels", "clipping",
             "silence", "speech_presence", "noise_floor"
         ])
+
+    def test_uploaded_segments_remain_pending_until_media_qa_passes(self):
+        self.set_assets([
+            self.asset(1, "UPLOADED"),
+            self.asset(2, "MEDIA_QA_PASSED"),
+        ])
+        status, report = self.call()
+
+        self.assertEqual(status, 200)
+        self.assertEqual(report["completedSegmentCount"], 1)
+        self.assertEqual(report["coveragePercent"], 25)
+        self.assertEqual(report["pendingSegmentIds"], ["segment-01"])
+        self.assertEqual(report["segments"][0]["state"], "PENDING")
+
+    def test_newer_pending_retake_supersedes_older_passed_segment(self):
+        self.set_assets([
+            self.asset(1, "MEDIA_QA_PASSED", created="t1"),
+            {**self.asset(1, "UPLOADED", created="t2"), "assetId": "asset-1-retake", "sk": "ASSET#asset-1-retake"},
+        ])
+
+        status, report = self.call()
+
+        self.assertEqual(status, 200)
+        self.assertEqual(report["completedSegmentCount"], 0)
+        self.assertEqual(report["coveragePercent"], 0)
+        self.assertEqual(report["pendingSegmentIds"], ["segment-01"])
+        chosen = report["segments"][0]
+        self.assertEqual(chosen["state"], "PENDING")
+        self.assertEqual(chosen["assetId"], "asset-1-retake")
+
+    def test_newer_failed_retake_supersedes_older_passed_segment(self):
+        self.set_assets([
+            self.asset(1, "MEDIA_QA_PASSED", created="t1"),
+            {**self.asset(1, "MEDIA_QA_FAILED", created="t2"), "assetId": "asset-1-failed", "sk": "ASSET#asset-1-failed"},
+        ])
+
+        status, report = self.call()
+
+        self.assertEqual(status, 200)
+        self.assertEqual(report["completedSegmentCount"], 0)
+        self.assertEqual(report["coveragePercent"], 0)
+        self.assertEqual(report["retakeSegmentIds"], ["segment-01"])
+        chosen = report["segments"][0]
+        self.assertEqual(chosen["state"], "RETAKE_REQUIRED")
+        self.assertEqual(chosen["assetId"], "asset-1-failed")
+
+    def test_newer_passed_retake_supersedes_older_failed_attempt(self):
+        self.set_assets([
+            self.asset(1, "MEDIA_QA_FAILED", created="t1"),
+            {**self.asset(1, "MEDIA_QA_PASSED", created="t2"), "assetId": "asset-1-passed", "sk": "ASSET#asset-1-passed"},
+        ])
+
+        status, report = self.call()
+
+        self.assertEqual(status, 200)
+        self.assertEqual(report["completedSegmentCount"], 1)
+        self.assertEqual(report["coveragePercent"], 25)
+        self.assertEqual(report["retakeSegmentIds"], [])
+        chosen = report["segments"][0]
+        self.assertEqual(chosen["state"], "UPLOADED")
+        self.assertEqual(chosen["assetId"], "asset-1-passed")
 
     def test_pending_and_rejected_segments_are_reported_separately(self):
         self.set_assets([
@@ -76,7 +139,7 @@ class SessionQaTests(unittest.TestCase):
         self.assertEqual(report["retakeSegmentIds"], ["segment-02"])
         self.assertEqual(report["missingSegmentIds"], ["segment-03", "segment-04"])
 
-    def test_duplicate_uploaded_segments_are_flagged_without_losing_coverage(self):
+    def test_duplicate_media_qa_passed_segments_are_flagged_without_losing_coverage(self):
         self.set_assets([
             self.asset(1, created="t1"),
             {**self.asset(1, created="t2"), "assetId": "asset-1-new", "sk": "ASSET#asset-1-new"},

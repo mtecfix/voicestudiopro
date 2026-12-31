@@ -7,6 +7,10 @@ from datetime import datetime, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
+try:
+    from .media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
+except ImportError:  # direct module import in the unittest harness
+    from media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
 from botocore.config import Config
 
 dynamodb = boto3.resource("dynamodb")
@@ -19,8 +23,13 @@ MAX_BYTES = 200 * 1024 * 1024
 PART_BYTES = 8 * 1024 * 1024
 ALLOWED_TYPES = {"audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"}
 REQUIRED_SEGMENTS = ("segment-01", "segment-02", "segment-03", "segment-04")
-PENDING_ASSET_STATES = {"UPLOAD_PENDING", "COMPLETING", "CANCELING"}
-RETAKE_ASSET_STATES = {"CANCELED", "FAILED_COMPLETION", "REJECTED_SIZE", "REJECTED_METADATA", "REJECTED_FORMAT", "CONSENT_REVOKED"}
+PENDING_ASSET_STATES = {"UPLOAD_PENDING", "COMPLETING", "CANCELING", "UPLOADED"}
+COMPLETED_ASSET_STATES = {"MEDIA_QA_PASSED"}
+RETAKE_ASSET_STATES = {
+    "CANCELED", "FAILED_COMPLETION", "REJECTED_SIZE", "REJECTED_METADATA",
+    "REJECTED_FORMAT", "CONSENT_REVOKED", "MEDIA_QA_FAILED", "QUARANTINED",
+    "MALWARE_SCAN_REVIEW",
+}
 
 OWNER_SEGMENT_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 UUID_SEGMENT_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
@@ -186,6 +195,23 @@ def dispatch_pending_inspection(owner_id, session_id, asset):
         return "BLOCKED"
 
     object_key = owned_asset_object_key(owner_id, asset)
+    malware_state = get_versioned_malware_scan_state(s3, bucket, object_key, version_id)
+    if malware_state == MalwareScanState.PENDING:
+        return "SCAN_PENDING"
+    if malware_state in {MalwareScanState.THREAT, MalwareScanState.MANUAL_REVIEW}:
+        target_state = "QUARANTINED" if malware_state == MalwareScanState.THREAT else "MALWARE_SCAN_REVIEW"
+        table.update_item(
+            Key={"pk": f"USER#{owner_id}", "sk": f"ASSET#{asset['assetId']}"},
+            UpdateExpression="SET #state = :target_state, inspectionDispatchState = :blocked, malwareScanStatus = :malware_status, updatedAt = :updated",
+            ConditionExpression="#state = :uploaded AND inspectionDispatchState = :pending",
+            ExpressionAttributeNames={"#state": "state"},
+            ExpressionAttributeValues={
+                ":uploaded": "UPLOADED", ":pending": "PENDING",
+                ":target_state": target_state, ":blocked": "BLOCKED",
+                ":malware_status": malware_state.value, ":updated": now(),
+            },
+        )
+        return target_state
     enqueue_media_inspection(owner_id, session_id, asset["assetId"], object_key, version_id)
     mark_media_inspection_queued(owner_id, asset["assetId"], version_id)
     return "QUEUED"
@@ -591,11 +617,30 @@ def handler(event, context):
                     "cleanupState": existing_revocation.get("cleanupState", "REQUESTED"),
                 })
             revoked_at = now()
-            table.put_item(Item={
-                "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
-                "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
-                "revokedAt": revoked_at, "cleanupState": "REQUESTED",
-            }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            try:
+                table.put_item(Item={
+                    "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
+                    "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
+                    "revokedAt": revoked_at, "cleanupState": "REQUESTED",
+                }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
+            except Exception as exc:
+                # Two concurrent revocation requests can both observe no record.
+                # The conditional put is the arbiter; the loser returns the
+                # winner's durable revocation rather than surfacing a 500.
+                if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+                existing_revocation = table.get_item(
+                    Key={"pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}"},
+                    ConsistentRead=True,
+                ).get("Item")
+                if not existing_revocation:
+                    raise
+                return response(200, {
+                    "consentId": consent_id,
+                    "state": "REVOKED",
+                    "revokedAt": existing_revocation["revokedAt"],
+                    "cleanupState": existing_revocation.get("cleanupState", "REQUESTED"),
+                })
             return response(200, {
                 "consentId": consent_id, "state": "REVOKED",
                 "revokedAt": revoked_at, "cleanupState": "REQUESTED",
@@ -717,21 +762,25 @@ def handler(event, context):
                     by_segment[segment_id],
                     key=lambda item: (item.get("createdAt") or "", item.get("assetId") or ""),
                 )
-                uploaded = [item for item in segment_assets if item.get("state") == "UPLOADED"]
-                pending_assets = [item for item in segment_assets if item.get("state") in PENDING_ASSET_STATES]
-                rejected_assets = [item for item in segment_assets if item.get("state") in RETAKE_ASSET_STATES]
-                if uploaded:
+                completed_assets = [item for item in segment_assets if item.get("state") in COMPLETED_ASSET_STATES]
+                latest_asset = segment_assets[-1] if segment_assets else None
+                latest_state = latest_asset.get("state") if latest_asset else None
+
+                # A retake supersedes an older successful attempt while it is
+                # pending or if it fails. Only the latest attempt determines
+                # the segment's current completeness.
+                if latest_state in COMPLETED_ASSET_STATES:
                     completed_count += 1
-                    chosen = uploaded[-1]
+                    chosen = latest_asset
                     segment_state = "UPLOADED"
-                    if len(uploaded) > 1:
+                    if len(completed_assets) > 1:
                         duplicates.append(segment_id)
-                elif pending_assets:
-                    chosen = pending_assets[-1]
+                elif latest_state in PENDING_ASSET_STATES:
+                    chosen = latest_asset
                     segment_state = "PENDING"
                     pending.append(segment_id)
-                elif rejected_assets:
-                    chosen = rejected_assets[-1]
+                elif latest_state in RETAKE_ASSET_STATES:
+                    chosen = latest_asset
                     segment_state = "RETAKE_REQUIRED"
                     retake.append(segment_id)
                 else:
@@ -986,6 +1035,12 @@ def handler(event, context):
                     return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
                 if dispatch_state == "BLOCKED":
                     return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "Recording consent is no longer active."}})
+                if dispatch_state == "SCAN_PENDING":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_PENDING", "versionId": asset["objectVersionId"]})
+                if dispatch_state == "QUARANTINED":
+                    return response(202, {"assetId": asset_id, "state": "QUARANTINED", "versionId": asset["objectVersionId"]})
+                if dispatch_state == "MALWARE_SCAN_REVIEW":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_REVIEW", "versionId": asset["objectVersionId"]})
                 return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "versionId": asset["objectVersionId"]})
             if asset.get("state") != "UPLOAD_PENDING":
                 return response(409, {"error": {"code": "UPLOAD_NOT_PENDING", "message": "This upload is already completing or is no longer pending."}})
@@ -1098,6 +1153,12 @@ def handler(event, context):
                 dispatch_state = dispatch_pending_inspection(uid, session_id, asset)
                 if dispatch_state == "BLOCKED":
                     return response(403, {"error": {"code": "CONSENT_REVOKED", "message": "Recording consent is no longer active."}})
+                if dispatch_state == "SCAN_PENDING":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_PENDING", "versionId": version_id})
+                if dispatch_state == "QUARANTINED":
+                    return response(202, {"assetId": asset_id, "state": "QUARANTINED", "versionId": version_id})
+                if dispatch_state == "MALWARE_SCAN_REVIEW":
+                    return response(202, {"assetId": asset_id, "state": "MALWARE_SCAN_REVIEW", "versionId": version_id})
             except Exception:
                 return response(503, {"error": {"code": "INSPECTION_ENQUEUE_FAILED", "message": "The upload is complete but media inspection could not be queued. Retry completion to dispatch it.", "retryable": True}})
             return response(202, {"assetId": asset_id, "state": "INSPECTION_QUEUED", "sizeBytes": actual_size, "versionId": version_id})

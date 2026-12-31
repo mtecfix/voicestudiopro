@@ -7,6 +7,7 @@ transaction that fails if consent has been revoked concurrently.
 """
 import json
 import os
+from dataclasses import asdict
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,11 +16,15 @@ from typing import Callable
 import boto3
 
 try:
+    from .media_acoustic_qa import AcousticQaError, AcousticQaResult, inspect_acoustic_quality
     from .media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from .media_inspection import InvalidInspectionJob, parse_sqs_record
+    from .media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
 except ImportError:  # direct module import in the existing unittest harness
+    from media_acoustic_qa import AcousticQaError, AcousticQaResult, inspect_acoustic_quality
     from media_decoder import DecoderLimits, MediaDecodeError, inspect_audio_file
     from media_inspection import InvalidInspectionJob, parse_sqs_record
+    from media_malware_gate import MalwareScanState, get_versioned_malware_scan_state
 
 
 class InspectionAuthorizationError(RuntimeError):
@@ -28,6 +33,14 @@ class InspectionAuthorizationError(RuntimeError):
 
 class InspectionConsentRevoked(InspectionAuthorizationError):
     """Consent was revoked; acknowledge the job without processing media."""
+
+
+class InspectionMalwareScanPending(RuntimeError):
+    """The exact object version has not received a clean malware scan result yet."""
+
+
+class InspectionMalwareBlocked(RuntimeError):
+    """The malware scan found a threat or requires manual review."""
 
 
 class InspectionObjectError(RuntimeError):
@@ -201,6 +214,28 @@ def _commit_result(table, job, consent_id: str, state: str, qa: dict, error_code
     )
 
 
+def _mark_malware_disposition(table, job, target_state: str, malware_status: str) -> None:
+    """Persist a terminal malware disposition without downloading the object."""
+    try:
+        table.update_item(
+            Key={"pk": f"USER#{job.owner_id}", "sk": f"ASSET#{job.asset_id}"},
+            UpdateExpression="SET #state = :target, inspectionDispatchState = :blocked, malwareScanStatus = :malware_status, updatedAt = :updated",
+            ConditionExpression="#state = :uploaded AND inspectionDispatchState = :queued",
+            ExpressionAttributeNames={"#state": "state"},
+            ExpressionAttributeValues={
+                ":uploaded": "UPLOADED",
+                ":queued": "QUEUED",
+                ":target": target_state,
+                ":blocked": "BLOCKED",
+                ":malware_status": malware_status,
+                ":updated": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+
+
 def process_inspection_job(
     job,
     table,
@@ -208,35 +243,59 @@ def process_inspection_job(
     bucket_name: str,
     limits: DecoderLimits,
     decoder: Callable = inspect_audio_file,
+    acoustic_analyzer: Callable = inspect_acoustic_quality,
     temp_dir: str | None = None,
 ) -> dict:
-    """Authorize, download the exact object version, decode, and commit QA state."""
+    """Authorize, download the exact object version, decode, run acoustic QA, and commit."""
     if job.bucket != bucket_name:
         raise InspectionAuthorizationError("Job bucket does not match worker configuration.")
     asset, session, consent = _authorize_job(table, job)
-    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED"}:
+    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED", "QUARANTINED", "MALWARE_SCAN_REVIEW"}:
         return {"assetId": job.asset_id, "state": asset["state"], "idempotent": True, "errorCode": asset.get("mediaQaErrorCode")}
+    malware_state = get_versioned_malware_scan_state(
+        s3, bucket_name, job.object_key, job.version_id
+    )
+    if malware_state == MalwareScanState.PENDING:
+        raise InspectionMalwareScanPending("The exact object version is awaiting a clean malware scan.")
+    if malware_state == MalwareScanState.THREAT:
+        _mark_malware_disposition(table, job, "QUARANTINED", malware_state.value)
+        raise InspectionMalwareBlocked("The exact object version was flagged as malicious.")
+    if malware_state == MalwareScanState.MANUAL_REVIEW:
+        _mark_malware_disposition(table, job, "MALWARE_SCAN_REVIEW", malware_state.value)
+        raise InspectionMalwareBlocked("The exact object version requires malware scan review.")
     path = _read_versioned_object(s3, job, limits.max_file_bytes, temp_dir=temp_dir)
     try:
         try:
             inspection = decoder(path, limits)
-            qa = {
-                "schemaVersion": 1,
-                "objectVersionId": job.version_id,
+            technical = {
                 "fileSizeBytes": inspection.file_size_bytes,
                 "durationSeconds": inspection.duration_seconds,
                 "container": inspection.container,
                 "codec": inspection.codec,
                 "sampleRateHz": inspection.sample_rate_hz,
                 "channels": inspection.channels,
-                "result": "PASSED",
             }
-            target_state = "MEDIA_QA_PASSED"
-            error_code = None
+            try:
+                acoustic = acoustic_analyzer(path, inspection.duration_seconds, limits)
+                acoustic_metrics = asdict(acoustic)
+                error_code = acoustic.error_code
+            except AcousticQaError as exc:
+                acoustic_metrics = {"schema_version": 1, "passed": False, "error_code": exc.code}
+                error_code = exc.code
+            target_state = "MEDIA_QA_PASSED" if error_code is None else "MEDIA_QA_FAILED"
+            qa = {
+                "schemaVersion": 2,
+                "objectVersionId": job.version_id,
+                "technical": technical,
+                "acoustic": acoustic_metrics,
+                "result": "PASSED" if error_code is None else "FAILED",
+            }
         except MediaDecodeError as exc:
             qa = {
-                "schemaVersion": 1,
+                "schemaVersion": 2,
                 "objectVersionId": job.version_id,
+                "technical": None,
+                "acoustic": None,
                 "result": "FAILED",
             }
             target_state = "MEDIA_QA_FAILED"
@@ -261,6 +320,7 @@ def handle_sqs_event(
     bucket_name: str,
     limits: DecoderLimits,
     decoder: Callable = inspect_audio_file,
+    acoustic_analyzer: Callable = inspect_acoustic_quality,
     temp_dir: str | None = None,
 ) -> dict:
     """Process SQS records independently and return partial batch failures."""
@@ -273,10 +333,11 @@ def handle_sqs_event(
         try:
             job = parse_sqs_record(record, bucket_name)
             process_inspection_job(
-                job, table, s3, bucket_name, limits, decoder=decoder, temp_dir=temp_dir
+                job, table, s3, bucket_name, limits, decoder=decoder,
+                acoustic_analyzer=acoustic_analyzer, temp_dir=temp_dir
             )
-        except InspectionConsentRevoked:
-            # Revocation is terminal for this job; cleanup is handled by scheduled reconciliation.
+        except (InspectionConsentRevoked, InspectionMalwareBlocked):
+            # Consent revocation and malware dispositions are terminal for this message.
             continue
         except Exception:
             # Do not log payloads, object keys, user IDs, audio, or decoder output.
