@@ -308,28 +308,30 @@ def find_current_object_version(object_key):
 
 def delete_all_exact_object_versions(object_key):
     """Delete every exact-key version and delete marker; verify the key is empty."""
-    entries = []
-    key_marker = None
-    version_marker = None
-    while True:
-        args = {"Bucket": bucket, "Prefix": object_key}
-        if key_marker is not None:
-            args["KeyMarker"] = key_marker
-        if version_marker is not None:
-            args["VersionIdMarker"] = version_marker
-        page = s3.list_object_versions(**args)
-        entries.extend(
-            item for item in page.get("Versions", []) + page.get("DeleteMarkers", [])
-            if item.get("Key") == object_key
-        )
-        if not page.get("IsTruncated"):
-            break
-        next_key = page.get("NextKeyMarker")
-        next_version = page.get("NextVersionIdMarker")
-        if not next_key or (next_key == key_marker and next_version == version_marker):
-            raise RuntimeError("S3 returned an invalid object-version pagination marker.")
-        key_marker, version_marker = next_key, next_version
+    def list_entries():
+        entries = []
+        key_marker = None
+        version_marker = None
+        while True:
+            args = {"Bucket": bucket, "Prefix": object_key}
+            if key_marker is not None:
+                args["KeyMarker"] = key_marker
+            if version_marker is not None:
+                args["VersionIdMarker"] = version_marker
+            page = s3.list_object_versions(**args)
+            entries.extend(
+                item for item in page.get("Versions", []) + page.get("DeleteMarkers", [])
+                if item.get("Key") == object_key
+            )
+            if not page.get("IsTruncated"):
+                return entries
+            next_key = page.get("NextKeyMarker")
+            next_version = page.get("NextVersionIdMarker")
+            if not next_key or (next_key == key_marker and next_version == version_marker):
+                raise RuntimeError("S3 returned an invalid object-version pagination marker.")
+            key_marker, version_marker = next_key, next_version
 
+    entries = list_entries()
     for entry in entries:
         version_id = entry.get("VersionId")
         if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
@@ -337,11 +339,9 @@ def delete_all_exact_object_versions(object_key):
     for entry in entries:
         s3.delete_object(Bucket=bucket, Key=object_key, VersionId=entry["VersionId"])
 
-    remaining = find_current_object_version(object_key)
-    if remaining is not None:
+    if list_entries():
         raise RuntimeError("S3 object versions remain after consent cleanup.")
     return len(entries)
-
 
 def cleanup_revoked_asset(asset, session):
     """Abort multipart work and delete only a verified S3 object version."""
