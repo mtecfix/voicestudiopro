@@ -1,128 +1,150 @@
 # Implementation PR Plan
 
-This plan sequences implementation from the current upload foundation through a controlled pilot. It is deliberately split into reviewable pull requests. A PR is not complete merely because it is open: required CI, code review, and environment-specific validation must pass.
+This plan is the current engineering sequence for VoiceStudio Pro. Product scope is defined in the Linear document **VoiceStudio Pro — Consolidated Product Definition & Execution Baseline** and in `docs/PRODUCT_OVERVIEW.md`. A PR is not complete merely because it is open: required CI, code review, security review and environment-specific validation must pass.
 
-## Current open PR stack
+## Repository and PR status (2026-12-30)
 
-| PR | Scope | Depends on | Gate |
+PRs #7–#14 are merged into `main`. They deliver upload recovery, frontend tests, browser E2E, resumable multipart uploads, browser recovery, bounded container-signature checks and the four-segment completeness report. The signature and completeness checks are preliminary; they are not decoder-backed or acoustic QA.
+
+### Active storage-isolation and IAM stack
+
+| PR | Scope | Base/dependency | Latest known validation |
 |---|---|---|---|
-| #7 | Scheduled recovery for stale multipart completion | main | CI, review, then isolated AWS schedule validation |
-| #8 | Frontend audio-quality unit-test foundation | main | Unit tests and CI |
-| #9 | Browser E2E for consent and recording | #8 | Playwright Chromium tests |
-| #10 | Scheduled recovery for stale cancellation | #7 | Backend tests and CI |
-| #11 | Authenticated multipart resume API; S3 ListParts is authoritative at completion | #10 | Backend/frontend CI, secret scan, API review |
-| #12 | Opt-in browser Blob persistence, resume UI, expiry and discard behavior | #11 | Frontend build, unit tests, Playwright, secret scan |
-| #13 | Bounded server-side media signature checks during completion and reconciliation | #12 | Backend/frontend CI and secret scan |
-| #14 | Authenticated four-segment completeness report and retake guidance | #13 | Backend/frontend CI and secret scan |
+| [#15](https://github.com/mtecfix/voicestudiopro/pull/15) | Define per-user storage isolation invariants | `main` | Application CI and secret scan passed; review and non-production integration remain |
+| [#16](https://github.com/mtecfix/voicestudiopro/pull/16) | Enforce owner-scoped S3 keys and validate persisted keys | #15 | First backend run failed on two stale fixtures; #17 fixes them |
+| [#17](https://github.com/mtecfix/voicestudiopro/pull/17) | Correct owner-scoped storage test fixtures | #16 | Backend, frontend build/typecheck, unit tests, Playwright E2E and secret scan passed |
+| [#20](https://github.com/mtecfix/voicestudiopro/pull/20) | Two-user tests for foreign resume and completion | #17 | Application CI and secret scan passed |
+| [#21](https://github.com/mtecfix/voicestudiopro/pull/21) | Reject corrupted persisted S3 keys on resume and completion | #20 | Application CI and secret scan passed |
+| [#22](https://github.com/mtecfix/voicestudiopro/pull/22) | Require reconciliation asset sort key to match asset ID | #21 | After correcting a test fixture, full Application CI and secret scan passed |
+| [#23](https://github.com/mtecfix/voicestudiopro/pull/23) | Narrow API Lambda DynamoDB and S3 IAM actions | #22 | Included in descendant #27 full Application CI and secret scan; passed |
+| [#24](https://github.com/mtecfix/voicestudiopro/pull/24) | Two-user test: foreign caller cannot create upload intent | #23 | Included in descendant #27 full Application CI and secret scan; passed (its own Playwright install was slow) |
+| [#25](https://github.com/mtecfix/voicestudiopro/pull/25) | Add `cfn-lint template.yaml` to backend CI | #24 | cfn-lint, backend tests and frontend build/unit/E2E passed |
+| [#27](https://github.com/mtecfix/voicestudiopro/pull/27) | Define strict versioned SQS media-inspection job contract (Linear MET-93) | #25 | Full Application CI and secret scan passed, including 94 backend tests and Playwright E2E |
+| [#28](https://github.com/mtecfix/voicestudiopro/pull/28) | Add bounded shell-free FFprobe/FFmpeg inspection component (Linear MET-94) | #27 | Full Application CI and Secret scan passed, including real synthetic-WAV integration test |
+| [#29](https://github.com/mtecfix/voicestudiopro/pull/29) | Add consent-aware versioned SQS media-inspection worker core (Linear MET-95) | #28 | Full Application CI and Secret scan passed after fixture corrections |
+| [#30](https://github.com/mtecfix/voicestudiopro/pull/30) | Persist S3 object version and enqueue media inspection (Linear MET-96) | #29 | Full Application CI passed: cfn-lint, backend (122 tests), frontend build/unit and Playwright E2E; Secret scan passed on initial PR commit |
+| [#31](https://github.com/mtecfix/voicestudiopro/pull/31) | Package and wire SQS media inspection worker runtime (Linear MET-97) | #30 | Full Application CI and Secret scan passed: cfn-lint, pinned archive SHA-256, in-container FFmpeg WAV smoke test, 122 backend tests and frontend E2E |
+| [#32](https://github.com/mtecfix/voicestudiopro/pull/32) | Reconcile exact-version media cleanup after consent revocation (Linear MET-98) | #31 | Full Application CI and Secret scan passed: cfn-lint, 130 backend tests, Docker smoke test and frontend E2E |
+| [#33](https://github.com/mtecfix/voicestudiopro/pull/33) | Add speech-presence, silence and clipping acoustic QA (Linear MET-99) | #32 | Full Application CI and Secret scan passed: cfn-lint, container VAD smoke test, 141 backend tests and frontend E2E |
+| [#34](https://github.com/mtecfix/voicestudiopro/pull/34) | Gate media inspection on exact-version GuardDuty malware scan results (Linear MET-100) | #33 | Secret scan passed; Application CI remains in progress at FFmpeg availability setup |
+| [#35](https://github.com/mtecfix/voicestudiopro/pull/35) | Make consent revocation idempotent under concurrent requests (Linear MET-101) | #34 | Secret scan passed; Application CI running |
+| [#36](https://github.com/mtecfix/voicestudiopro/pull/36) | Test consent/session-QA tenant isolation and preserve segment completeness across async QA states (Linear MET-102/MET-103) | #35 | Application CI and Secret scan queued on latest head |
 
-The current branches are stacked, not merged. The safe dependency order is #7 -> #10 -> #11 -> #12, and separately #8 -> #9. Do not merge a child before its base.
+### Independent documentation PRs
 
-## Remaining implementation sequence
+- [#18](https://github.com/mtecfix/voicestudiopro/pull/18) updates the README development handoff and current PR status.
+- [#19](https://github.com/mtecfix/voicestudiopro/pull/19) aligns the product overview with the accepted product scope.
+- [#26](https://github.com/mtecfix/voicestudiopro/pull/26) reconciles this implementation plan and the decoder runtime decision with current repository state.
 
-### PR #13 — Bounded server-side media signature validation
-- Read only the first 64 bytes from S3 after multipart completion.
-- Check the WebM EBML, MP4 ftyp, MPEG/ID3 and WAV RIFF/RF64 signatures against the declared content type.
-- Apply the same checks during stale completion reconciliation so recovery cannot bypass validation.
-- Mark mismatched files REJECTED_FORMAT and keep them private; add synthetic fixtures and transient-read retry tests.
+PRs #18 and #19 are documentation-only drafts against `main`; #26 is a documentation draft stacked on #18. The active code chain is #15 → #16 → #17 → #20 → #21 → #22 → #23 → #24 → #25 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → #34 → #35 → #36. None is merged. Do not merge a child before its base or any PR without required review and explicit owner approval.
 
-**Exit:** malformed or mismatched file headers cannot become UPLOADED. This is not decoding, malware scanning or speech QA.
+## Tenant-isolation invariants and remaining checks
 
-### PR #14 — Dataset segment completeness report
-- Add an authenticated report for the four required guided segment IDs.
-- Count only uploaded assets toward coverage and separately report pending, missing, rejected/retake and duplicate segments.
-- Return an explicit READY_FOR_AUDIO_QA state only when all required segments are uploaded.
-- Display coverage and retake guidance in the browser after upload/resume.
-- Add owner-isolation, duplicate, pagination and state-mapping tests.
+- The verified Cognito `sub` is the sole owner identity for user-facing API requests.
+- User-owned DynamoDB records are read/written under `USER#{sub}`.
+- S3 object keys are built server-side as `raw/{owner}/{session}/{asset}`; persisted keys are revalidated before storage operations.
+- Two-user negative tests cover session status, cancellation, resume, completion and upload-intent creation. Corrupt persisted-key tests cover resume, completion and scheduled reconciliation.
+- The scheduled reconciliation worker is intentionally cross-tenant because it scans and repairs stale uploads for all users. It has a separate Lambda execution role. The user-facing API role should not have DynamoDB Scan or S3 object-delete permissions.
+- Prefixes are logical namespaces, not per-user IAM boundaries. Review the shared bucket/table permissions, API/worker role separation, S3 ListBucket prefix conditions and worker audit behavior.
+- Remaining route-level review: consent create/revoke and session create, session QA pagination/response allowlisting, all asset transitions and scheduled reconciliation. Confirm every query remains owner-partition-scoped and that no user-facing handler scans the table.
 
-**Exit:** users and downstream workflows can determine whether all required capture segments exist. This report does not evaluate acoustic quality, media duration or provider acceptance.
+## Next implementation workstreams
 
-### PR #15 — Asynchronous decoder-backed media inspection runtime
-- Add an S3 ObjectCreated -> EventBridge -> SQS -> isolated worker workflow with a dead-letter queue and bounded retries.
-- Resolve each object to its owner/session/asset record using the exact raw/{owner}/{session}/{asset} key.
-- Re-check consent, object version, metadata and state before decoding.
-- Extract duration, codec, sample rate and channels under strict resource limits.
-- Enforce per-asset byte, duration, stream-count and decode-time limits.
-- Run decoding in an isolated runtime; never decode untrusted uploads in the public API Lambda.
-- Produce compact QA metadata only; never log or persist raw waveforms/transcripts by default.
-- Prevent any downstream profile/provider workflow from consuming an asset until inspection is complete.
-- Add event replay, duplicate-event, malformed media, DLQ and least-privilege IAM tests.
+### 1. Finish storage-isolation and IAM review
 
-**Decision needed before implementation:** select the decoder runtime (container-based Fargate task, managed MediaConvert workflow, or an approved Lambda layer), target AWS region, expected throughput, and monthly cost ceiling. A header-only parser is not a substitute for this PR.
+- Confirm full CI on #24 and #25, including the new SAM lint step.
+- Review the full diff for #15–#25 in dependency order.
+- Verify the API role only has the DynamoDB GetItem/PutItem/UpdateItem/Query actions and required S3 multipart/read actions.
+- Verify the scheduled worker role alone has Scan, ListBucket, version-aware delete and abort permissions required for reconciliation.
+- Run a threat-model review for cross-tenant object references, malformed stored records, event replay and concurrent state transitions.
 
-**Exit:** every completed upload enters a durable, decoder-backed inspection state; duplicate or early S3 events cannot corrupt the asset lifecycle.
+**Exit:** all PR CI passes; API/worker IAM permissions are reviewed; cross-user tests fail closed; documentation matches the implementation.
 
-### PR #16 — Acoustic dataset QA and retake guidance
-- Aggregate per-asset technical QA and required-segment coverage.
-- Add deterministic completeness, duration, level, clipping, silence and speech-presence findings.
-- Define configurable thresholds separately from provider-specific acceptance rules.
-- Expose an authenticated QA report API and actionable browser remediation.
-- Test missing segments, duplicate assets, inconsistent levels and partial failures.
+### 2. Non-production AWS integration validation
 
-**Exit:** the user can see why a dataset is or is not ready, without the app claiming a provider acceptance guarantee.
+- Run SAM validation and policy linting.
+- In a dedicated non-production account/stack, test Cognito JWT claims, DynamoDB ownership, S3 multipart lifecycle, presigned URL scope, scheduled reconciliation, encryption, lifecycle rules and role separation.
+- Keep all test media synthetic.
+- Record stack outputs, test evidence, alarms and teardown procedure.
 
-### PR #17 — Consent lifecycle, retention and deletion evidence
-- Add append-only audit events for consent, upload, access, revocation, deletion and provider actions.
-- On revocation, block new uploads/resumes/submissions and schedule deletion of source/derived objects.
+**Blocked on:** explicit owner approval for AWS account/role, region, stack naming, spending ceiling and permission to create/delete a non-production stack. No production deployment is included.
+
+### 3. Decoder-backed media inspection runtime
+
+The existing upload path checks object size, content type, metadata and a bounded 64-byte container signature. It does not decode media, malware-scan files or assess speech presence.
+
+PR #27 defines a strict, versioned SQS message contract and validates bucket, owner/session/asset IDs, canonical object key and object version fields. PR #28 adds a bounded shell-free FFprobe/FFmpeg local-file component with file-only protocols, stream/probe limits, duration/sample-rate/channel validation and a full decode pass. PR #29 adds the consent-aware worker core: owner/session/asset revalidation, persisted object-version matching, bounded download, revocation-safe transactional QA updates and idempotent SQS redelivery. PR #30 adds the encrypted queue/DLQ, exact-version producer and scheduled retry of pending dispatch. PR #31 packages the worker in a Lambda container, adds the SQS event source mapping and partial batch failures, and bounds worker resources; full CI passed, but FFmpeg license review remains required before deployment. Recommended first worker implementation: an SQS-triggered Lambda container with a pinned, patched FFmpeg/ffprobe build, subject to workload benchmarks. Keep decoding out of the public API Lambda. The worker must:
+
+- Consume a durable, idempotent inspection job and validate the S3 object version and exact owner/session/asset mapping.
+- Re-check consent and current asset state before processing.
+- Download one object to bounded ephemeral storage; enforce byte, duration, stream-count, CPU, memory and wall-clock limits.
+- Run ffprobe for container, codec, duration, sample rate and channel metadata, then a full decode-to-null pass.
+- Avoid shell interpolation, disable decoder network access and treat all media as hostile input.
+- Store compact QA results and normalized failure codes only; never log audio, transcripts or waveform content.
+- Use bounded retries, dead-letter handling, duplicate-event protection and reconciliation.
+
+**Before deployment:** benchmark the existing 200 MiB upload ceiling against the maximum guided-segment duration and expected concurrency; select the AWS region and cost ceiling. Use Fargate only if the bounded Lambda container workload cannot meet those limits. No paid services or cloud resources are created by this plan.
+
+### 4. Malware scanning, quarantine and acoustic QA
+
+- PR #33 adds bounded WebRTC VAD speech-presence, silence and clipping metrics; `MEDIA_QA_PASSED` now requires both technical decode and acoustic thresholds. Initial thresholds are provisional and require a representative, consented evaluation corpus before production.
+- PR #34 adds a fail-closed exact-VersionId S3 tag gate using `GuardDutyMalwareScanStatus`: only `NO_THREATS_FOUND` can be dispatched/downloaded; `THREATS_FOUND` becomes QUARANTINED and unsupported/failed/unknown results go to MALWARE_SCAN_REVIEW. GuardDuty is not enabled by CI or this PR.
+- Enabling GuardDuty Malware Protection for S3 is a paid deployment decision. Object tagging must be enabled before pilot uploads; existing untagged objects require approved on-demand scanning or manual review. Obtain explicit approval and a spending ceiling before enabling it.
+- Acoustic QA is not a malware scan and cannot replace this pre-decoder gate.
+- Add malware scanning in the isolated worker before any media is made eligible for downstream processing.
+- Quarantine suspicious, malformed, unsupported or decoder-failing objects; do not expose them as approved assets.
+- Extract duration, codec, sample rate, channels, peak/clipping, silence and speech-presence metrics.
+- Separate deterministic technical thresholds from provider-specific model acceptance.
+- Expose authenticated QA findings and retake guidance; retain compact, auditable results.
+- Test corrupted files, decompression/resource exhaustion, timeout, decoder crash, retry, duplicate events and quarantine transitions.
+
+**Exit:** downstream profile/model jobs can only consume assets that passed the required technical and safety checks.
+
+### 5. Consent lifecycle, retention, deletion and audit
+
+- PR #32 makes the revocation endpoint report cleanup as REQUESTED and extends scheduled reconciliation to abort multipart uploads and delete exact persisted S3 object versions. Legacy objects without a verifiable version are marked MANUAL_REVIEW; the API role retains no delete permissions.
+- Provider-side derived artifacts, backups and final retention policy remain unresolved.
+- Make consent evidence purpose-specific for capture, profile creation, provider processing, synthesis and video.
+- Block new uploads, profile creation and provider submissions after revocation.
+- Define safe handling for in-flight jobs, derived media, provider artifacts and cached copies.
+- Add append-only audit events for consent, sharing, access, revocation, deletion and provider actions.
 - Track version-aware S3 deletion, retries, verification and terminal outcomes.
-- Add configurable retention/expiry and a user-facing deletion status.
-- Add cross-owner and race-condition tests.
+- Add configurable retention and user-visible deletion status.
 
-**Decision needed:** approved consent wording/purposes, applicable jurisdictions, retention period, backup treatment, and any provider-specific retention/deletion commitments. The code can implement a configurable framework, but must not invent legal policy.
+**Blocked on policy approval:** final consent wording, applicable jurisdictions, retention period, backup treatment and provider-specific deletion commitments. Do not invent legal policy.
 
-### PR #18 — Non-production AWS integration validation
-- Add SAM lint/validate and template policy checks to CI.
-- Provision an isolated test stack and run Cognito JWT, DynamoDB, S3 multipart, SQS, EventBridge, DLQ, revocation and deletion integration tests.
-- Add deployment outputs and a teardown runbook; keep test media synthetic.
-- Capture evidence of IAM, CORS, encryption, lifecycle and alarm behavior.
+### 6. Organization and workspace authorization
 
-**Blocked on:** a user-approved AWS account/role, region, stack naming, budget ceiling and permission to deploy/delete a non-production stack. No production deployment is included.
+- Add personal workspaces and organization membership without conflating resource ownership.
+- Implement Owner, Admin, Developer, Editor and Viewer as role bundles over granular resource/action permissions.
+- Add explicit scoped sharing and revocation for voice profiles, agents, knowledge sources and video assets.
+- Implement delegated billing permissions, shared credit pool, member limits and approval thresholds.
+- Add cross-tenant and cross-workspace authorization tests for every resource type.
 
-### PR #19 — Provider-neutral voice-profile lifecycle
-- Add profile/session ownership and consent-purpose checks.
-- Implement profile state machine, disable, deletion-pending and audit transitions.
-- Add provider adapter interface and fake provider contract tests.
-- Keep profile creation behind an explicit user confirmation and a validated QA dataset.
-- Do not store vendor credentials or vendor-specific payloads in the browser.
+### 7. Provider-neutral voice profiles and GPU execution
 
-**Exit:** a provider-independent lifecycle is testable with a fake adapter.
+- Implement Instant Voice Profile and Trained Custom Voice Model behind one provider-neutral contract.
+- Add profile versioning, lifecycle, scoped sharing and consent checks.
+- Keep GPU execution behind a provider-neutral job adapter; RunPod Serverless is the default candidate, not a production-approved integration.
+- Benchmark model quality, latency, cost, cold start, concurrency and licensing before selecting model artifacts.
+- Do not run paid provider/GPU jobs or use real customer voice data without explicit approval.
 
-### PR #20 — First voice-provider adapter
-- Implement one selected provider's create/read/disable/delete flows, error normalization, idempotency, webhook verification and usage accounting.
-- Add policy/consent checks and provider deletion reconciliation.
-- Keep credentials in Secrets Manager and add contract tests using synthetic fixtures.
+### 8. Agents, widgets, video and billing
 
-**Blocked on:** user selection of the first provider and plan, confirmation of supported use cases, current vendor terms/identity verification requirements, processing region and budget. Do not make paid API calls before approval.
+- Build the agent service and replaceable TTS/STT/LLM interfaces; support browser real-time sessions.
+- Add knowledge ingestion and retrieval with source-level authorization enforced at query time.
+- Add private testing and secure embeddable widget publishing.
+- Add talking-head video jobs using authorized portraits/avatars and voice profiles.
+- Add durable usage events, reservations, quotas, budgets, approvals and reconciliation before billable provider dispatch.
 
-### PR #21 — Provider-neutral video-job orchestration
-- Add job state machine, idempotency keys, profile compatibility checks, cancellation and output registration.
-- Use Step Functions/SQS for long-running operations and a normalized webhook/reconciliation contract.
-- Add fake-provider and duplicate-event tests.
+### 9. Production-readiness gate
 
-### PR #22 — First video-provider adapter and explicit cost confirmation
-- Implement the selected provider's submit/status/cancel/webhook flow.
-- Show a reliable estimate and require explicit confirmation before billable submission.
-- Add provider usage reconciliation and prevent blind resubmission after ambiguous timeouts.
-
-**Blocked on:** provider choice, API plan, target video formats/quality, pricing/usage model and budget policy.
-
-### PR #23 — Metering, quotas and cost controls
-- Add per-user limits for storage, duration, profiles and generated minutes.
-- Record provider usage, retries and AWS workflow metrics.
-- Add budget alerts, anomaly alarms, concurrency limits and idempotent billing records.
-- Add tests for quota races and ambiguous provider acceptance.
-
-### PR #24 — Controlled-pilot and production-readiness gate
-- Complete threat model, privacy/accessibility review, penetration testing and load/failure testing.
-- Verify retention/deletion including provider and backup behavior.
-- Add operational dashboards, alerts, runbooks, incident response, support process and rollback.
-- Confirm terms, privacy disclosures, consent and provider policies are current.
-
-**Blocked on:** human security/legal review, approved vendor terms, verified non-production evidence, and explicit production-launch authorization.
+Complete threat modeling, privacy/accessibility review, penetration testing, load/failure testing, provider-license review, observability, incident response, backup/recovery drills and rollback. Production deployment, paid provider traffic and public launch require explicit owner approval.
 
 ## Rules across all PRs
 
 - Keep synthetic test media only. Never commit recordings, transcripts, identity documents, credentials or production logs.
-- Treat all browser input, S3 objects, provider payloads and webhooks as untrusted.
+- Treat browser input, S3 objects, provider payloads and webhooks as untrusted.
 - Keep consent and ownership checks server-side on every asset/profile/job operation.
 - Use conditional state transitions and idempotency for retries and event delivery.
 - Do not claim decoding, malware scanning, provider QA or deletion verification until implemented and evidenced.
