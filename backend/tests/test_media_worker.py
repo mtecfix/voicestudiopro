@@ -42,7 +42,7 @@ class FakeBody:
 
 
 class FakeS3:
-    def __init__(self, data=b"\\x1a\\x45\\xdf\\xa3synthetic-media", version=VERSION, declared_size=None):
+    def __init__(self, data=b"\x1a\x45\xdf\xa3synthetic-media", version=VERSION, declared_size=None):
         self.data = data
         self.version = version
         self.declared_size = len(data) if declared_size is None else declared_size
