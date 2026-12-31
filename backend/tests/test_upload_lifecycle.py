@@ -459,6 +459,38 @@ class UploadLifecycleTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             app.find_current_object_version(key)
 
+    def test_version_lookup_fails_closed_for_multiple_latest_versions(self):
+        key = self.table.items[KEY]["objectKey"]
+        self.s3.list_object_versions = lambda **_: {
+            "Versions": [
+                {"Key": key, "VersionId": "version-1", "Size": 4096, "IsLatest": True},
+                {"Key": key, "VersionId": "version-2", "Size": 4096, "IsLatest": True},
+            ],
+            "DeleteMarkers": [], "IsTruncated": False,
+        }
+        with self.assertRaises(RuntimeError):
+            app.find_current_object_version(key)
+
+    def test_version_lookup_fails_closed_for_null_version_id(self):
+        key = self.table.items[KEY]["objectKey"]
+        self.s3.list_object_versions = lambda **_: {
+            "Versions": [{"Key": key, "VersionId": "null", "Size": 4096, "IsLatest": True}],
+            "DeleteMarkers": [], "IsTruncated": False,
+        }
+        with self.assertRaises(RuntimeError):
+            app.find_current_object_version(key)
+
+    def test_version_lookup_fails_closed_when_pagination_marker_stalls(self):
+        key = self.table.items[KEY]["objectKey"]
+        def listing(**_):
+            return {
+                "Versions": [], "DeleteMarkers": [], "IsTruncated": True,
+                "NextKeyMarker": key, "NextVersionIdMarker": "same-marker",
+            }
+        self.s3.list_object_versions = listing
+        with self.assertRaises(RuntimeError):
+            app.find_current_object_version(key)
+
     def test_cleanup_helper_marks_unversioned_existing_object_for_manual_review(self):
         asset = self.table.items[KEY]
         asset["state"] = "MEDIA_QA_FAILED"
