@@ -28,7 +28,7 @@ COPY requirements.txt ${LAMBDA_TASK_ROOT}/requirements.txt
 RUN python -m pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements.txt
 
 RUN mkdir -p ${LAMBDA_TASK_ROOT}/backend
-COPY backend/app.py backend/media_acoustic_qa.py backend/media_decoder.py backend/media_inspection.py backend/media_malware_gate.py backend/media_worker.py ${LAMBDA_TASK_ROOT}/backend/
+COPY backend/app.py backend/media_acoustic_qa.py backend/media_decoder.py backend/media_inspection.py backend/media_malware_gate.py backend/media_signature.py backend/media_worker.py ${LAMBDA_TASK_ROOT}/backend/
 
 ENV PYTHONPATH=${LAMBDA_TASK_ROOT}
 
