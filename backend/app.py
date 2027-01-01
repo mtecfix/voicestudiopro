@@ -86,6 +86,28 @@ def reconcile_asset_index_update_values(asset_id, next_action_at):
     }
 
 
+def reconcile_revocation_index_keys(owner_id, consent_id, next_action_at):
+    """Return sparse GSI1 keys for pending consent-revocation cleanup."""
+    user_storage_prefix(owner_id)
+    if not isinstance(consent_id, str) or not UUID_SEGMENT_RE.fullmatch(consent_id):
+        raise ValueError("Consent identifier is invalid.")
+    if not isinstance(next_action_at, str) or not next_action_at:
+        raise ValueError("Reconciliation timestamp is invalid.")
+    return {
+        "GSI1PK": "RECONCILE#REVOCATION",
+        "GSI1SK": f"{next_action_at}#{owner_id}#{consent_id}",
+    }
+
+
+def reconcile_revocation_index_update_values(owner_id, consent_id, next_action_at):
+    """Return expression placeholders for an atomic revocation-work update."""
+    keys = reconcile_revocation_index_keys(owner_id, consent_id, next_action_at)
+    return {
+        ":reconcile_pk": keys["GSI1PK"],
+        ":reconcile_sk": keys["GSI1SK"],
+    }
+
+
 def owned_asset_object_key(owner_id, asset):
     """Validate a persisted key against all three authenticated ownership fields."""
     if not isinstance(asset, dict):
@@ -614,16 +636,27 @@ def reconcile_handler(event, context):
             cleanup_status = "PROCESSING"
         else:
             cleanup_status = "COMPLETE"
+        updated = now()
+        update_expression = "SET cleanupState = :cleanup_status, cleanupUpdatedAt = :updated"
+        update_values = {
+            ":cleanup_status": cleanup_status,
+            ":current_status": revocation.get("cleanupState", "REQUESTED"),
+            ":updated": updated,
+        }
+        if cleanup_status == "PROCESSING":
+            owner_id = revocation["pk"].removeprefix("USER#")
+            update_expression = "SET cleanupState = :cleanup_status, cleanupUpdatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk"
+            update_values.update(
+                reconcile_revocation_index_update_values(owner_id, revocation["consentId"], updated)
+            )
+        elif cleanup_status == "COMPLETE":
+            update_expression += " REMOVE GSI1PK, GSI1SK"
         try:
             table.update_item(
                 Key={"pk": revocation["pk"], "sk": revocation["sk"]},
-                UpdateExpression="SET cleanupState = :cleanup_status, cleanupUpdatedAt = :updated",
+                UpdateExpression=update_expression,
                 ConditionExpression="cleanupState = :current_status",
-                ExpressionAttributeValues={
-                    ":cleanup_status": cleanup_status,
-                    ":current_status": revocation.get("cleanupState", "REQUESTED"),
-                    ":updated": now(),
-                },
+                ExpressionAttributeValues=update_values,
             )
         except Exception as exc:
             if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
@@ -688,6 +721,7 @@ def handler(event, context):
                     "pk": f"USER#{uid}", "sk": f"REVOCATION#{consent_id}",
                     "entityType": "CONSENT_REVOCATION", "consentId": consent_id,
                     "revokedAt": revoked_at, "cleanupState": "REQUESTED",
+                    **reconcile_revocation_index_keys(uid, consent_id, revoked_at),
                 }, ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)")
             except Exception as exc:
                 # Two concurrent revocation requests can both observe no record.
