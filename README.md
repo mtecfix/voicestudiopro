@@ -33,7 +33,7 @@ Requirements: Node.js 20+.
 | [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | Application CI and secret scan passed |
 | [#57](https://github.com/mtecfix/voicestudiopro/pull/57) | Read-only GSI1 shadow parity audit | Application CI and secret scan passed on code commit `6bc285b`; latest README-only update has no new code changes |
 | [#58](https://github.com/mtecfix/voicestudiopro/pull/58) | Bounded, exact-key S3 version/delete-marker cleanup with retryable batch-budget exhaustion | Application CI and secret scan passed on `0a86694` |
-| [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | New; CI pending |
+| [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | Backend CI and secret scan passed; frontend CI still running |\n| [#60](https://github.com/mtecfix/voicestudiopro/pull/60) | Read-only GSI2 shadow audit, including legacy and terminal assets | New; CI pending |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
 
@@ -44,7 +44,7 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 - GSI2 maps a user's consent record to its assets so revocation cleanup can find old and terminal assets.
 - The backfill tool in PR #56 is dry-run by default, bounded by item/page limits, resumable with a checkpoint, and uses conditional updates so concurrent lifecycle transitions win.
 - The PR #57 shadow audit is read-only. It compares lifecycle-derived expected GSI1 membership from a table scan against both GSI1 partitions, reports pagination completeness and consumed capacity, and refuses to claim parity when bounded reads are incomplete or records are malformed.
-- PR #59 adds a separate GSI2 backfill because legacy assets may predate the GSI2 write path. It derives each asset's consent association from its strongly-read session record, uses conditional writes, and is dry-run by default. It does not enable GSI2 runtime reads.
+- PR #59 adds a separate GSI2 backfill because legacy assets may predate the GSI2 write path. It derives each asset's consent association from its strongly-read session record, uses conditional writes, and is dry-run by default. It does not enable GSI2 runtime reads.\n- PR #60 adds a read-only GSI2 shadow audit. It scans every ASSET lifecycle state, derives expected consent from a strongly consistent session read, checks for malformed/mismatched associations, queries each observed/expected consent partition, and reports missing, unexpected and wrong-key entries plus read-capacity totals. Bounded/incomplete runs cannot claim parity.
 
 ### Current safety and cost gates
 
@@ -63,14 +63,14 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 3. Run the read-only shadow audit repeatedly after propagation intervals and across controlled lifecycle transitions; retain the scan as fallback.
 4. Measure scan versus GSI read/write cost, index storage, throttling and hot-partition behavior before proposing runtime query cutover in a separate PR.
 5. Review PR #58's bounded cleanup behavior and CI. It caps each invocation at ten batches of up to 1,000 exact-key versions/delete markers, using S3 multi-object deletion to reduce request overhead; excess work and partial delete failures remain retryable and cannot be marked complete.
-6. Review PR #59's GSI2 backfill dry-run output in approved non-production; after apply, add a separate GSI2 parity audit before any revocation lookup cutover.
+6. Review PR #59's GSI2 backfill dry-run output in approved non-production; after apply, run PR #60's read-only GSI2 parity audit repeatedly after propagation intervals and controlled lifecycle transitions. Do not cut over revocation lookup until complete parity is demonstrated.
 7. Continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
 
 - [Reconciliation index backfill](docs/RECONCILIATION_INDEX_BACKFILL.md)
 - [Reconciliation index shadow audit](docs/RECONCILIATION_INDEX_SHADOW_AUDIT.md)
-- [Consent asset index backfill](docs/CONSENT_ASSET_INDEX_BACKFILL.md)
+- [Consent asset index backfill](docs/CONSENT_ASSET_INDEX_BACKFILL.md)\n- [Consent asset index shadow audit](docs/CONSENT_ASSET_INDEX_SHADOW_AUDIT.md)
 - [Exact-version consent cleanup](docs/EXACT_VERSION_CLEANUP.md)
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
 - [Market research](docs/MARKET_RESEARCH.md)
