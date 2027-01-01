@@ -35,6 +35,8 @@ Requirements: Node.js 20+.
 | [#58](https://github.com/mtecfix/voicestudiopro/pull/58) | Bounded, exact-key S3 version/delete-marker cleanup with retryable batch-budget exhaustion | Application CI and secret scan passed on `0a86694` |
 | [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | Application CI and secret scan passed on `1efea13` |
 | [#61](https://github.com/mtecfix/voicestudiopro/pull/61) | Read-only GSI2 shadow audit, including legacy and terminal assets | Application CI and secret scan passed on `deac1b4` |
+| [#62](https://github.com/mtecfix/voicestudiopro/pull/62) | Controlled non-production backfill and parity validation runbook | Application CI and secret scan passed on `53e1e34` |
+| [#63](https://github.com/mtecfix/voicestudiopro/pull/63) | Acknowledge terminal malware inspection SQS redeliveries without repeated media reads | CI pending |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
 
@@ -46,7 +48,7 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 - The backfill tool in PR #56 is dry-run by default, bounded by item/page limits, resumable with a checkpoint, and uses conditional updates so concurrent lifecycle transitions win.
 - The PR #57 shadow audit is read-only. It compares lifecycle-derived expected GSI1 membership from a table scan against both GSI1 partitions, reports pagination completeness and consumed capacity, and refuses to claim parity when bounded reads are incomplete or records are malformed.
 - PR #59 adds a separate GSI2 backfill because legacy assets may predate the GSI2 write path. It derives each asset's consent association from its strongly-read session record, uses conditional writes, and is dry-run by default. It does not enable GSI2 runtime reads.
-- PR #61 adds a read-only GSI2 shadow audit. It scans every ASSET lifecycle state, derives expected consent from a strongly consistent session read, checks malformed/mismatched associations, queries expected and existing consent partitions, and reports missing, unexpected and wrong-key entries plus read-capacity totals. Bounded/incomplete runs cannot claim parity.
+- PR #61 adds a read-only GSI2 shadow audit. It scans every ASSET lifecycle state, derives expected consent from a strongly consistent session read, checks malformed/mismatched associations, queries expected and existing consent partitions, and reports missing, unexpected and wrong-key entries plus read-capacity totals. Bounded/incomplete runs cannot claim parity.\n- PR #62 documents the gated non-production run sequence, separate write approval, stop conditions, evidence retention and capacity/cost worksheet. It does not authorize or perform AWS operations.\n- PR #63 fixes a worker redelivery gap: malware-terminal assets (QUARANTINED and MALWARE_SCAN_REVIEW) are acknowledged idempotently after the persisted owner/session/object-version tuple is verified, without re-reading tags or downloading media.
 
 ### Current safety and cost gates
 
@@ -55,7 +57,7 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 - PR #57 CI passed (Application CI and Secret scan) on implementation commit `6bc285b`. PR #61 also passed Application CI (backend SAM lint, worker-container build/smoke test, Lambda dependency install, Python compile/tests; frontend typecheck/build, unit tests and Playwright E2E) and Secret scan on `deac1b4`. These are code-validation results only; no AWS shadow audit has been run.
 - GSI projection and write amplification have storage/write costs. Measure them in an approved non-production environment before deciding whether `ALL` projection is justified.
 - Do not enable GuardDuty Malware Protection, run a paid GPU/provider job, create AWS resources, or deploy without explicit account/region, role, spend ceiling and approval.
-- Do not merge unreviewed PRs. CI results are recorded per PR above; no local test run is claimed.
+- Do not merge unreviewed PRs. CI results are recorded per PR above; no local test run is claimed. PR #63 specifically adds a regression guard for terminal malware-state redeliveries.
 - Keep all test media synthetic. Do not upload real customer voice data until consent, retention, deletion, audit and production controls are complete.
 
 ### Next implementation steps
