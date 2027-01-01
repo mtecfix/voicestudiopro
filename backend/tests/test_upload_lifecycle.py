@@ -89,6 +89,18 @@ class UploadLifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.reconcile_asset_index_keys("../invalid", "2026-12-31T16:00:00+00:00")
 
+    def test_reconciliation_asset_index_update_values_match_expression_placeholders(self):
+        self.assertEqual(
+            app.reconcile_asset_index_update_values(
+                ASSET,
+                "2027-01-01T00:00:00+00:00",
+            ),
+            {
+                ":reconcile_pk": "RECONCILE#ASSET",
+                ":reconcile_sk": f"2027-01-01T00:00:00+00:00#{ASSET}",
+            },
+        )
+
     def test_consent_asset_index_keys_are_owner_scoped(self):
         self.assertEqual(
             app.consent_asset_index_keys(
