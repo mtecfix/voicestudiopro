@@ -619,7 +619,13 @@ def reconcile_handler(event, context):
                 version_id = current_object["versionId"]
                 actual_size = current_object["size"]
                 if revoked:
-                    delete_all_exact_object_versions(object_key)
+                    try:
+                        delete_all_exact_object_versions(object_key)
+                    except Exception:
+                        # Keep the asset in its current recoverable state; a later
+                        # reconciliation pass retries exact-version cleanup.
+                        failed += 1
+                        continue
                     target_state = "CONSENT_REVOKED"
                     size = None
                 elif actual_size != asset.get("expectedSizeBytes") or actual_size > MAX_BYTES:
