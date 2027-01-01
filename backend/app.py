@@ -1025,13 +1025,14 @@ def handler(event, context):
             if state == "CANCELED":
                 return response(200, {"assetId": asset_id, "state": "CANCELED"})
             if state == "UPLOAD_PENDING":
+                updated = now()
                 try:
                     table.update_item(
                         Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                         UpdateExpression="SET #state = :canceling, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                         ConditionExpression="#state = :pending",
                         ExpressionAttributeNames={"#state": "state"},
-                        ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": (updated := now()), **reconcile_asset_index_keys(asset_id, updated)},
+                        ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": updated, **reconcile_asset_index_keys(asset_id, updated)},
                     )
                 except Exception as exc:
                     if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -1133,13 +1134,14 @@ def handler(event, context):
                 return response(409, {"error": {"code": "UPLOAD_PARTS_INCOMPLETE", "message": "One or more upload parts are missing.", "missingPartNumbers": missing}})
             normalized = [{"PartNumber": number, "ETag": uploaded[number]}
                           for number in range(1, int(asset["partCount"]) + 1)]
+            updated = now()
             try:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
                     UpdateExpression="SET #state = :completing, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                     ConditionExpression="#state = :pending",
                     ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": (updated := now()), **reconcile_asset_index_keys(asset_id, updated)},
+                    ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": updated, **reconcile_asset_index_keys(asset_id, updated)},
                 )
             except Exception as exc:
                 if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
