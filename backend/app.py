@@ -166,7 +166,7 @@ def mark_media_inspection_queued(owner_id, asset_id, version_id):
     """Mark dispatch complete only after SQS confirms the message send."""
     table.update_item(
         Key={"pk": f"USER#{owner_id}", "sk": f"ASSET#{asset_id}"},
-        UpdateExpression="SET inspectionDispatchState = :queued, inspectionQueuedAt = :updated",
+        UpdateExpression="SET inspectionDispatchState = :queued, inspectionQueuedAt = :updated REMOVE GSI1PK, GSI1SK",
         ConditionExpression="#state = :uploaded AND objectVersionId = :version_id AND inspectionDispatchState = :pending",
         ExpressionAttributeNames={"#state": "state"},
         ExpressionAttributeValues={
@@ -209,7 +209,7 @@ def dispatch_pending_inspection(owner_id, session_id, asset):
     ):
         table.update_item(
             Key={"pk": f"USER#{owner_id}", "sk": f"ASSET#{asset['assetId']}"},
-            UpdateExpression="SET #state = :revoked, inspectionDispatchState = :blocked, updatedAt = :updated",
+            UpdateExpression="SET #state = :revoked, inspectionDispatchState = :blocked, updatedAt = :updated REMOVE GSI1PK, GSI1SK",
             ConditionExpression="#state = :uploaded AND inspectionDispatchState = :pending",
             ExpressionAttributeNames={"#state": "state"},
             ExpressionAttributeValues={
@@ -227,7 +227,7 @@ def dispatch_pending_inspection(owner_id, session_id, asset):
         target_state = "QUARANTINED" if malware_state == MalwareScanState.THREAT else "MALWARE_SCAN_REVIEW"
         table.update_item(
             Key={"pk": f"USER#{owner_id}", "sk": f"ASSET#{asset['assetId']}"},
-            UpdateExpression="SET #state = :target_state, inspectionDispatchState = :blocked, malwareScanStatus = :malware_status, updatedAt = :updated",
+            UpdateExpression="SET #state = :target_state, inspectionDispatchState = :blocked, malwareScanStatus = :malware_status, updatedAt = :updated REMOVE GSI1PK, GSI1SK",
             ConditionExpression="#state = :uploaded AND inspectionDispatchState = :pending",
             ExpressionAttributeNames={"#state": "state"},
             ExpressionAttributeValues={
@@ -390,7 +390,7 @@ def cleanup_revoked_asset(asset, session):
 
     table.update_item(
         Key={"pk": asset["pk"], "sk": asset["sk"]},
-        UpdateExpression="SET #state = :revoked, inspectionDispatchState = :blocked, consentCleanupState = :cleanup_state, consentCleanupUpdatedAt = :updated",
+        UpdateExpression="SET #state = :revoked, inspectionDispatchState = :blocked, consentCleanupState = :cleanup_state, consentCleanupUpdatedAt = :updated REMOVE GSI1PK, GSI1SK",
         ConditionExpression="#state = :current_state",
         ExpressionAttributeNames={"#state": "state"},
         ExpressionAttributeValues={
@@ -520,7 +520,7 @@ def reconcile_handler(event, context):
                 try:
                     table.update_item(
                         Key={"pk": asset["pk"], "sk": asset["sk"]},
-                        UpdateExpression="SET #state = :target, updatedAt = :updated REMOVE expiresIn",
+                        UpdateExpression="SET #state = :target, updatedAt = :updated REMOVE expiresIn, GSI1PK, GSI1SK",
                         ConditionExpression="#state = :canceling",
                         ExpressionAttributeNames={"#state": "state"},
                         ExpressionAttributeValues={
@@ -1026,10 +1026,10 @@ def handler(event, context):
                 try:
                     table.update_item(
                         Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                        UpdateExpression="SET #state = :canceling, updatedAt = :updated REMOVE expiresIn",
+                        UpdateExpression="SET #state = :canceling, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                         ConditionExpression="#state = :pending",
                         ExpressionAttributeNames={"#state": "state"},
-                        ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": now()},
+                        ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": (updated := now()), **reconcile_asset_index_keys(asset_id, updated)},
                     )
                 except Exception as exc:
                     if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -1047,7 +1047,7 @@ def handler(event, context):
             try:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :canceled, updatedAt = :updated REMOVE expiresIn",
+                    UpdateExpression="SET #state = :canceled, updatedAt = :updated REMOVE expiresIn, GSI1PK, GSI1SK",
                     ConditionExpression="#state = :canceling",
                     ExpressionAttributeNames={"#state": "state"},
                     ExpressionAttributeValues={":canceled": "CANCELED", ":canceling": "CANCELING", ":updated": now()},
@@ -1134,10 +1134,10 @@ def handler(event, context):
             try:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :completing, updatedAt = :updated REMOVE expiresIn",
+                    UpdateExpression="SET #state = :completing, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                     ConditionExpression="#state = :pending",
                     ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": now()},
+                    ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": (updated := now()), **reconcile_asset_index_keys(asset_id, updated)},
                 )
             except Exception as exc:
                 if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -1151,7 +1151,7 @@ def handler(event, context):
                 s3.abort_multipart_upload(Bucket=bucket, Key=owned_asset_object_key(uid, asset), UploadId=asset["uploadId"])
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    UpdateExpression="SET #state = :state, updatedAt = :updated REMOVE GSI1PK, GSI1SK",
                     ConditionExpression="#state = :completing",
                     ExpressionAttributeNames={"#state": "state"},
                     ExpressionAttributeValues={":state": "CONSENT_REVOKED", ":completing": "COMPLETING", ":updated": now()},
@@ -1164,7 +1164,7 @@ def handler(event, context):
                 )
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    UpdateExpression="SET #state = :state, updatedAt = :updated REMOVE GSI1PK, GSI1SK",
                     ConditionExpression="#state = :completing",
                     ExpressionAttributeNames={"#state": "state"},
                     ExpressionAttributeValues={":state": "REJECTED_SIZE", ":completing": "COMPLETING", ":updated": now()},
@@ -1179,7 +1179,7 @@ def handler(event, context):
             if not isinstance(version_id, str) or not version_id or version_id == "null" or len(version_id) > 1024:
                 table.update_item(
                     Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                    UpdateExpression="SET #state = :state, updatedAt = :updated",
+                    UpdateExpression="SET #state = :state, updatedAt = :updated REMOVE GSI1PK, GSI1SK",
                     ConditionExpression="#state = :completing",
                     ExpressionAttributeNames={"#state": "state"},
                     ExpressionAttributeValues={":state": "REJECTED_METADATA", ":completing": "COMPLETING", ":updated": now()},
@@ -1188,10 +1188,10 @@ def handler(event, context):
             updated = now()
             table.update_item(
                 Key={"pk": f"USER#{uid}", "sk": f"ASSET#{asset_id}"},
-                UpdateExpression="SET #state = :state, actualSizeBytes = :size, objectVersionId = :version_id, inspectionDispatchState = :dispatch_pending, updatedAt = :updated REMOVE expiresIn",
+                UpdateExpression="SET #state = :state, actualSizeBytes = :size, objectVersionId = :version_id, inspectionDispatchState = :dispatch_pending, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                 ConditionExpression="#state = :completing",
                 ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":state": "UPLOADED", ":completing": "COMPLETING", ":size": actual_size, ":version_id": version_id, ":dispatch_pending": "PENDING", ":updated": updated},
+                ExpressionAttributeValues={":state": "UPLOADED", ":completing": "COMPLETING", ":size": actual_size, ":version_id": version_id, ":dispatch_pending": "PENDING", ":updated": updated, **reconcile_asset_index_keys(asset_id, updated)},
             )
             try:
                 asset["objectVersionId"] = version_id
