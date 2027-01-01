@@ -124,7 +124,10 @@ def _authorize_job(table, job) -> tuple[dict, dict, dict]:
 
     # SQS is at-least-once. A redelivery after a successful terminal transition
     # must be acknowledged without downloading or decoding the media again.
-    if asset.get("state") in {"MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED"}:
+    if asset.get("state") in {
+        "MEDIA_QA_PASSED", "MEDIA_QA_FAILED", "CONSENT_REVOKED",
+        "QUARANTINED", "MALWARE_SCAN_REVIEW",
+    }:
         return asset, None, None
     if asset.get("state") != "UPLOADED":
         raise InspectionAuthorizationError("Asset record is not awaiting media inspection.")
