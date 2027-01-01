@@ -16,7 +16,7 @@ The GSI1 reconciliation work index is initially seeded for newly created records
 Run from the repository root with AWS credentials that can read the table:
 
 ```bash
-AWS_PROFILE=voice-studio-nonprod \
+AWS_PROFILE=your-approved-nonprod-profile \
 TABLE_NAME=voice-studio-table \
 AWS_REGION=us-east-1 \
 python backend/reconciliation_index_backfill.py --max-items 500 --page-size 100
@@ -29,7 +29,7 @@ Review the planned/unchanged counts before considering any write run.
 Only after the target account, region, table, backup/rollback plan, and spend/throughput limits have been explicitly approved:
 
 ```bash
-AWS_PROFILE=voice-studio-nonprod \
+AWS_PROFILE=your-approved-nonprod-profile \
 TABLE_NAME=voice-studio-table \
 AWS_REGION=us-east-1 \
 python backend/reconciliation_index_backfill.py --apply --max-items 500 --page-size 100
