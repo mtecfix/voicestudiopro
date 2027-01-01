@@ -70,7 +70,16 @@ class FakeTable:
             item["cleanupState"] = ExpressionAttributeValues[":cleanup_status"]
         if ":malware_status" in ExpressionAttributeValues:
             item["malwareScanStatus"] = ExpressionAttributeValues[":malware_status"]
-        if "REMOVE expiresIn" in _.get("UpdateExpression", ""):
+        update_expression = _.get("UpdateExpression", "")
+        if ":reconcile_pk" in ExpressionAttributeValues:
+            item["GSI1PK"] = ExpressionAttributeValues[":reconcile_pk"]
+            item["GSI1SK"] = ExpressionAttributeValues[":reconcile_sk"]
+        remove_clause = update_expression.split("REMOVE", 1)[1] if "REMOVE" in update_expression else ""
+        removed_attributes = {name.strip() for name in remove_clause.split(",")}
+        if {"GSI1PK", "GSI1SK"}.issubset(removed_attributes):
+            item.pop("GSI1PK", None)
+            item.pop("GSI1SK", None)
+        if "REMOVE expiresIn" in update_expression:
             item.pop("expiresIn", None)
 
     def scan(self, **kwargs):
