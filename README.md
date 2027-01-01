@@ -16,61 +16,48 @@ The `feat/react-mvp-foundation` branch contains the first React + TypeScript bro
 Requirements: Node.js 20+.
 ## Current development handoff for AI agents
 
-**Read this before starting another major feature.** The first implementation stack has now been merged to `main`:
+**Use this section as the current handoff; older PR numbers and steps below this point in the repository history are superseded.** The current upload/reconciliation work is being developed as a reviewable PR stack. None of these PRs has been merged or deployed.
 
-- [PR #3 — React voice-capture foundation](https://github.com/mtecfix/voicestudiopro/pull/3): merged.
-- [PR #4 — Authenticated session-status endpoint](https://github.com/mtecfix/voicestudiopro/pull/4): merged.
-- [PR #5 — Safe multipart-upload cancellation](https://github.com/mtecfix/voicestudiopro/pull/5): merged.
-- [PR #6 — Pre-deployment safety fixes and dependency updates](https://github.com/mtecfix/voicestudiopro/pull/6): merged.
+### Current PR stack
 
-### What is in main now
+| PR | Scope | Current status |
+|---|---|---|
+| [#43](https://github.com/mtecfix/voicestudiopro/pull/43) | Post-scan-only media reads and exact completed S3 version handling | Open base branch |
+| [#48](https://github.com/mtecfix/voicestudiopro/pull/48) | Rebased exact-version reconciliation and version-aware consent cleanup | Open; review with #51 |
+| [#51](https://github.com/mtecfix/voicestudiopro/pull/51) | Regression test: transient S3 delete errors must remain retryable | Application CI and secret scan passed |
+| [#52](https://github.com/mtecfix/voicestudiopro/pull/52) | Owner-scoped consent-to-assets GSI2 schema and asset write | Application CI and secret scan passed |
+| [#53](https://github.com/mtecfix/voicestudiopro/pull/53) | Sparse GSI1 reconciliation work index schema and asset keys | Application CI and secret scan passed |
+| [#54](https://github.com/mtecfix/voicestudiopro/pull/54) | Atomic GSI1 asset-key maintenance across upload, dispatch, cancel and cleanup states | Application CI and secret scan passed |
+| [#55](https://github.com/mtecfix/voicestudiopro/pull/55) | GSI1 consent-revocation work keys and retry lifecycle | Application CI and secret scan passed |
+| [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | Application CI and secret scan passed |
 
-- React + TypeScript guided recording, local playback, retakes and review.
-- Optional Cognito authentication and explicit, purpose-scoped recording consent.
-- User-owned recording sessions and private S3 multipart uploads.
-- Authenticated session-status API with pagination and response-field allowlisting.
-- Pending-upload cancellation with conditional DynamoDB transitions and S3 abort.
-- First-pass browser-local audio signal advisories.
-- Frontend audio-quality unit tests, a Playwright browser E2E foundation, backend unit tests, and GitHub Actions for frontend typecheck/build, both frontend test layers, backend tests and secret scanning (the browser suite is being added in the current open PR).
+The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
 
-The latest checked CI on PR #8 succeeded, including the Vitest audio-quality suite and backend/secret checks. PR #7 (upload completion reconciliation), PR #8 (frontend unit tests), and the browser E2E work are open pull requests and are not yet merged into main. The Playwright suite uses synthetic browser media mocks; it does not test real microphone hardware, deployed Cognito, AWS, or provider services. Backend tests cover request validation, consent checks, safe session status, upload cancellation, race cases and infrastructure-template safeguards.
+[PR #57 — Read-only shadow audit](https://github.com/mtecfix/voicestudiopro/pull/57) is now open on top of PR #56; its CI is pending.
 
-### Important known gaps
+### What the reconciliation index does
 
-- Browser E2E and frontend unit-test suites are implemented in open PRs #8 and #9; they are not part of `main` until merged.
-- No live AWS deployment or verified end-to-end Cognito/S3 environment test.
-- PR #7 adds scheduled recovery for stale upload completions; PR #10 adds stale cancellation recovery. Both remain separate review branches until merged.
-- PR #11 adds a backend resume endpoint, refreshes presigned URLs for missing parts, and makes S3's part list authoritative during completion.
-- PR #12 adds opt-in, user-scoped IndexedDB retention for pending audio, 24-hour expiry on next app open, a signed-in recovery panel, missing-part retry, and explicit local-copy removal. Local copies are not separately encrypted and are cleared on sign-out when browser storage is available.
-- PR #13 adds bounded server-side signature checks for WebM, MP4, MPEG and WAV during completion and stale-completion recovery. It does not decode or malware-scan media.
-- PR #14 (this branch, stacked on PR #13) adds an authenticated four-segment completeness report and displays coverage, pending, missing, retake and duplicate segment states. It explicitly does not claim acoustic QA.
-- End-to-end checksum/integrity verification is not implemented.
-- Uploaded media is checked for size, declared content type, object metadata and a bounded 64-byte container signature. It is not decoded, malware-scanned or assessed for speech presence.
-- No asynchronous decoder-backed media QA, malware scanning, speech-presence analysis or full quarantine workflow.
-- No complete retention, version-aware deletion, deletion verification or audit-event lifecycle.
-- No provider-backed voice-profile provisioning or profile-management API.
-- No video-provider job lifecycle, signed webhook processing, usage metering or cost confirmation.
-- No production operational controls or approved controlled pilot.
+- GSI1 asset work is present only while an asset has an automated action pending: `UPLOAD_PENDING`, `CANCELING`, `COMPLETING`, or `UPLOADED` with inspection dispatch still `PENDING`.
+- GSI1 revocation work remains present while cleanup is `REQUESTED`, `PROCESSING`, or `MANUAL_REVIEW`; it is removed when cleanup is `COMPLETE`.
+- GSI2 maps a user's consent record to its assets so revocation cleanup can find old and terminal assets.
+- The backfill tool in PR #56 is dry-run by default, bounded by item/page limits, resumable with a checkpoint, and uses conditional updates so concurrent lifecycle transitions win.
 
-### Immediate next steps
+### Current safety and cost gates
 
-1. **Review the stacked PRs in dependency order.** PR #7 is the base for #10; PR #8 is the base for #9. PR #11 is stacked on #10. Merge only after reviewing each PR and its passing CI.
-2. **Validate browser-side upload recovery in a real browser.** PR #12 has unit tests for IndexedDB ownership/expiry and missing-part upload logic; add E2E coverage for page reload, signed-in account isolation, interrupted network requests, expired URLs, consent revocation and discard behavior.
-4. **Validate AWS safely.** Run SAM lint/validation and least-privilege checks; then use a dedicated non-production environment for Cognito/JWT, DynamoDB and S3 integration tests. Do not deploy production.
-5. **Complete decoder-backed media inspection.** Add bounded decoding, duration/codec/sample-rate/channel extraction, malware controls, quarantine and asynchronous acoustic QA. The current signature and completeness checks are preliminary only.
-6. **Complete consent revocation, retention, deletion and audit evidence.**
-7. **Only then implement provider-neutral voice profiles and approved provider integrations**, followed by video jobs, metering and production operations.
+- **The scan-based reconciler remains authoritative.** No runtime GSI query or scan removal is implemented.
+- Existing records still need a resumable backfill, followed by read-only shadow queries and multi-cycle parity checks before any cutover.
+- GSI projection and write amplification have storage/write costs. Measure them in an approved non-production environment before deciding whether `ALL` projection is justified.
+- Do not enable GuardDuty Malware Protection, run a paid GPU/provider job, create AWS resources, or deploy without explicit account/region, role, spend ceiling and approval.
+- Do not merge unreviewed PRs. CI results are recorded per PR above; no local test run is claimed.
+- Keep all test media synthetic. Do not upload real customer voice data until consent, retention, deletion, audit and production controls are complete.
 
-### Rules for the agent
+### Next implementation steps
 
-- Read the relevant code, tests, architecture docs and Linear issue before changing a feature.
-- Make small, reviewable changes and add tests for each behavior changed.
-- Report exact commits, commands, test results and known gaps. Never claim a check passed unless its result is visible.
-- Keep user data private; never commit recordings, transcripts, consent or identity documents, credentials, production logs or account-specific configuration.
-- Do not deploy production infrastructure, use live provider credentials/traffic, incur paid provider usage, merge unreviewed changes or launch publicly without explicit human approval.
-- Treat consent as a required authorization boundary. Never implement non-consensual cloning, impersonation, deception or provider-safeguard bypasses.
-
-**Current gate:** review the stacked upload-reliability and test PRs in dependency order, validate the new browser recovery flow in E2E tests, and validate the AWS foundation in an isolated non-production environment before beginning provider integrations.
+1. Finish PR #56 CI and review its dry-run/conditional-write behavior.
+2. Add a read-only shadow query for both GSI1 partitions and compare candidate sets with the scan reconciler, including pagination and concurrent state changes.
+3. Measure scan versus GSI read/write cost and hot-partition behavior in non-production; keep the scan as fallback.
+4. Only after parity and backfill recovery are demonstrated, propose a separately reviewed runtime cutover. Do not remove the scan in the same PR as the shadow query.
+5. Continue the independent production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
