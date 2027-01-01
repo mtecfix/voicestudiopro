@@ -1,12 +1,11 @@
 import unittest
 
+from fakes import ASSET, CONSENT, SESSION  # Adds backend to sys.path for unittest discovery.
+
 from consent_asset_index_backfill import build_update_request, desired_consent_index
 
 
 OWNER = "user-1"
-CONSENT = "44444444-4444-4444-4444-444444444444"
-ASSET = "33333333-3333-3333-3333-333333333333"
-SESSION = "11111111-1111-1111-1111-111111111111"
 
 
 class ConsentAssetIndexBackfillTests(unittest.TestCase):
