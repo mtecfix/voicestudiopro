@@ -2,20 +2,27 @@
 
 This plan sequences implementation from the current upload foundation through a controlled pilot. It is deliberately split into reviewable pull requests. A PR is not complete merely because it is open: required CI, code review, and environment-specific validation must pass.
 
-## Current open PR stack
+## Current implementation review chain
 
-| PR | Scope | Depends on | Gate |
+The historical PR #7–#24 plan below records the original sequencing. The current active security work is a separate stacked chain; do not merge a child before its base.
+
+| PR | Scope | Dependency | Current gate |
 |---|---|---|---|
-| #7 | Scheduled recovery for stale multipart completion | main | CI, review, then isolated AWS schedule validation |
-| #8 | Frontend audio-quality unit-test foundation | main | Unit tests and CI |
-| #9 | Browser E2E for consent and recording | #8 | Playwright Chromium tests |
-| #10 | Scheduled recovery for stale cancellation | #7 | Backend tests and CI |
-| #11 | Authenticated multipart resume API; S3 ListParts is authoritative at completion | #10 | Backend/frontend CI, secret scan, API review |
-| #12 | Opt-in browser Blob persistence, resume UI, expiry and discard behavior | #11 | Frontend build, unit tests, Playwright, secret scan |
-| #13 | Bounded server-side media signature checks during completion and reconciliation | #12 | Backend/frontend CI and secret scan |
-| #14 | Authenticated four-segment completeness report and retake guidance | #13 | Backend/frontend CI and secret scan |
+| #33 | Acoustic QA: speech presence, silence and clipping | #32 / main | Provisional thresholds; review and CI |
+| #34 | GuardDuty exact-version scan-tag gate | #33 | Review and CI; GuardDuty plan not enabled |
+| #35 | Consent-revocation concurrency/idempotency | #34 | Review and CI |
+| #36 | Session QA completeness and tenant boundaries | #35 | Review; original CI failure remains relevant |
+| #37 | Align asynchronous QA fixtures and edge cases | #36 | CI passed on its recorded head |
+| #38 | Latest segment attempt authoritative in QA report | #37 | CI passed on its recorded head |
+| #39 | README/handoff refresh | main | Separate documentation PR; review and CI |
+| #40 | API exact-version IAM permission | #38 | CI passed on its recorded head |
+| #41 | Reconciler exact-version IAM permission | #40 | CI passed on its recorded head |
+| #42 | Document pre-scan S3 read boundary | #41 | Documentation design; no AWS changes |
+| #43 | Remove API pre-scan reads; worker-side signature validation | #42 | CI passed on the checked head |
+| #44 | Reconciler exact-version listing; remove pre-scan reads | #43 | Latest fixes require CI confirmation |
+| #45 | GuardDuty TBAC bucket-policy design and test gate | #44 | Documentation only; no policy or GuardDuty activation |
 
-The current branches are stacked, not merged. The safe dependency order is #7 -> #10 -> #11 -> #12, and separately #8 -> #9. Do not merge a child before its base.
+PR #33–#44 are an ordered review chain. PR #39 is a separate README documentation branch based on main and is not a dependency of the security chain. CI statements are commit-specific; a prior green run does not validate later commits.
 
 ## Remaining implementation sequence
 
@@ -140,3 +147,36 @@ The current branches are stacked, not merged. The safe dependency order is #7 ->
 - Use conditional state transitions and idempotency for retries and event delivery.
 - Do not claim decoding, malware scanning, provider QA or deletion verification until implemented and evidenced.
 - Do not deploy production, call paid provider APIs, merge unreviewed changes or launch publicly without explicit approval.
+
+
+## Current security-chain implementation notes
+
+### PR #43 — Post-scan-only raw media reads
+
+- The recording API validates multipart part numbers and total size from S3 `ListParts` results and persists the exact version returned by `CompleteMultipartUpload`.
+- API no longer uses `HeadObject` or ranged `GetObject` to inspect raw bytes before scanning.
+- Worker validates the downloaded local file signature after the exact version has a clean malware-scan tag and before decoder invocation.
+- Worker container packaging includes the signature-validation module.
+
+**Exit:** checked GitHub Actions run passed on the recorded PR #43 head. Recheck if the branch receives further commits.
+
+### PR #44 — Reconcile versions without pre-scan reads
+
+- Recover stale multipart completion using paginated `ListObjectVersions`, exact-key filtering, and one unambiguous latest non-delete-marker version.
+- Fail closed on malformed, ambiguous, or incomplete version listings.
+- Use exact version IDs for cancellation and revocation cleanup; remove reconciler object-read IAM actions and unversioned deletion.
+- Validate listed object size against persisted upload intent.
+
+**Exit:** current branch head must pass backend, frontend, container smoke/build, and secret-scan CI. The latest observed workflow was running on an earlier branch commit; do not treat it as validation of later fixes.
+
+### PR #45 — GuardDuty TBAC policy gate (design only)
+
+- Document the AWS-supported read-deny and scan-tag-integrity policy pattern.
+- Require a dedicated GuardDuty scan role. Do not exempt the API, reconciler, or inspection worker from the pre-scan read deny.
+- Define exact-version tests for missing, pending, clean, threat, unsupported, access-denied, failed, and mismatched-version tags.
+- Preserve fail-closed behavior when tags are absent or cannot be read.
+- Keep deployment, GuardDuty plan creation, object tagging, and associated costs behind explicit non-production authorization and a spending ceiling.
+
+**Design:** [GuardDuty TBAC policy gate](GUARDDUTY_TBAC_POLICY_GATE.md).
+
+**Exit:** approved non-production integration evidence demonstrates GuardDuty can scan/tag while application roles cannot retrieve raw bytes before clean status. No bucket policy is deployed by the documentation PR.
