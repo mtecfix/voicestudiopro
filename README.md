@@ -32,6 +32,7 @@ Requirements: Node.js 20+.
 | [#55](https://github.com/mtecfix/voicestudiopro/pull/55) | GSI1 consent-revocation work keys and retry lifecycle | Application CI and secret scan passed |
 | [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | Application CI and secret scan passed |
 | [#57](https://github.com/mtecfix/voicestudiopro/pull/57) | Read-only GSI1 shadow parity audit | Application CI and secret scan passed on code commit `6bc285b`; latest README-only update has no new code changes |
+| [#58](https://github.com/mtecfix/voicestudiopro/pull/58) | Bounded, exact-key S3 version/delete-marker cleanup with retryable batch-budget exhaustion | New; CI pending |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
 
@@ -59,12 +60,14 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 2. In an explicitly approved non-production AWS environment, dry-run and review the backfill, then apply it with a bounded checkpointed run.
 3. Run the read-only shadow audit repeatedly after propagation intervals and across controlled lifecycle transitions; retain the scan as fallback.
 4. Measure scan versus GSI read/write cost, index storage, throttling and hot-partition behavior before proposing runtime query cutover in a separate PR.
-5. Independently harden exact-version S3 cleanup for very large version histories, then continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
+5. Review PR #58's bounded cleanup behavior and CI. It caps each invocation at ten batches of up to 1,000 exact-key versions/delete markers; excess work remains retryable and cannot be marked complete.
+6. Continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
 
 - [Reconciliation index backfill](docs/RECONCILIATION_INDEX_BACKFILL.md)
 - [Reconciliation index shadow audit](docs/RECONCILIATION_INDEX_SHADOW_AUDIT.md)
+- [Exact-version consent cleanup](docs/EXACT_VERSION_CLEANUP.md)
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
 - [Market research](docs/MARKET_RESEARCH.md)
 - [System architecture](docs/SYSTEM_ARCHITECTURE.md)
