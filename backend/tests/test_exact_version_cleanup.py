@@ -91,7 +91,9 @@ class ExactVersionCleanupTests(unittest.TestCase):
         self.assertEqual(fake.deleted, [])
 
     def test_batch_budget_exhaustion_is_retryable_not_manual_review(self):
-        object_key = "raw/user/session/asset"
+        session_id = "00000000-0000-4000-8000-000000000001"
+        asset_id = "00000000-0000-4000-8000-000000000002"
+        object_key = f"raw/user/{session_id}/{asset_id}"
         entries = [
             self.entry(object_key, f"version-{index}")
             for index in range(10001)
@@ -99,9 +101,9 @@ class ExactVersionCleanupTests(unittest.TestCase):
         fake = VersionedS3(entries)
         asset = {
             "pk": "USER#user",
-            "sk": "ASSET#asset",
-            "assetId": "asset",
-            "sessionId": "session",
+            "sk": f"ASSET#{asset_id}",
+            "assetId": asset_id,
+            "sessionId": session_id,
             "objectKey": object_key,
             "state": "MEDIA_QA_PASSED",
         }
