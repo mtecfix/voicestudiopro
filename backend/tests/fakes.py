@@ -74,7 +74,9 @@ class FakeTable:
         if ":reconcile_pk" in ExpressionAttributeValues:
             item["GSI1PK"] = ExpressionAttributeValues[":reconcile_pk"]
             item["GSI1SK"] = ExpressionAttributeValues[":reconcile_sk"]
-        if "REMOVE GSI1PK" in update_expression:
+        remove_clause = update_expression.split("REMOVE", 1)[1] if "REMOVE" in update_expression else ""
+        removed_attributes = {name.strip() for name in remove_clause.split(",")}
+        if {"GSI1PK", "GSI1SK"}.issubset(removed_attributes):
             item.pop("GSI1PK", None)
             item.pop("GSI1SK", None)
         if "REMOVE expiresIn" in update_expression:
