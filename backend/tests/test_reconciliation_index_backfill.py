@@ -90,6 +90,8 @@ class ReconciliationIndexBackfillTests(unittest.TestCase):
             "entityType": "ASSET",
             "assetId": ASSET,
             "state": "CANCELED",
+            "GSI1PK": "RECONCILE#ASSET",
+            "GSI1SK": f"2027-01-01T00:00:00+00:00#{ASSET}",
         }
         request = backfill.build_update_request(item, None)
         self.assertEqual(request["UpdateExpression"], "REMOVE GSI1PK, GSI1SK")
