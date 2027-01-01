@@ -77,6 +77,15 @@ def reconcile_asset_index_keys(asset_id, next_action_at):
     }
 
 
+def reconcile_asset_index_update_values(asset_id, next_action_at):
+    """Return expression placeholders for an atomic GSI1 asset-work update."""
+    keys = reconcile_asset_index_keys(asset_id, next_action_at)
+    return {
+        ":reconcile_pk": keys["GSI1PK"],
+        ":reconcile_sk": keys["GSI1SK"],
+    }
+
+
 def owned_asset_object_key(owner_id, asset):
     """Validate a persisted key against all three authenticated ownership fields."""
     if not isinstance(asset, dict):
@@ -575,7 +584,7 @@ def reconcile_handler(event, context):
                 values[":size"] = size
                 values[":version_id"] = version_id
                 values[":dispatch_pending"] = "PENDING"
-                values.update(reconcile_asset_index_keys(asset["assetId"], updated))
+                values.update(reconcile_asset_index_update_values(asset["assetId"], updated))
             try:
                 table.update_item(
                     Key={"pk": asset["pk"], "sk": asset["sk"]},
@@ -1032,7 +1041,7 @@ def handler(event, context):
                         UpdateExpression="SET #state = :canceling, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                         ConditionExpression="#state = :pending",
                         ExpressionAttributeNames={"#state": "state"},
-                        ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": updated, **reconcile_asset_index_keys(asset_id, updated)},
+                        ExpressionAttributeValues={":canceling": "CANCELING", ":pending": "UPLOAD_PENDING", ":updated": updated, **reconcile_asset_index_update_values(asset_id, updated)},
                     )
                 except Exception as exc:
                     if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -1141,7 +1150,7 @@ def handler(event, context):
                     UpdateExpression="SET #state = :completing, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                     ConditionExpression="#state = :pending",
                     ExpressionAttributeNames={"#state": "state"},
-                    ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": updated, **reconcile_asset_index_keys(asset_id, updated)},
+                    ExpressionAttributeValues={":completing": "COMPLETING", ":pending": "UPLOAD_PENDING", ":updated": updated, **reconcile_asset_index_update_values(asset_id, updated)},
                 )
             except Exception as exc:
                 if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -1195,7 +1204,7 @@ def handler(event, context):
                 UpdateExpression="SET #state = :state, actualSizeBytes = :size, objectVersionId = :version_id, inspectionDispatchState = :dispatch_pending, updatedAt = :updated, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn",
                 ConditionExpression="#state = :completing",
                 ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":state": "UPLOADED", ":completing": "COMPLETING", ":size": actual_size, ":version_id": version_id, ":dispatch_pending": "PENDING", ":updated": updated, **reconcile_asset_index_keys(asset_id, updated)},
+                ExpressionAttributeValues={":state": "UPLOADED", ":completing": "COMPLETING", ":size": actual_size, ":version_id": version_id, ":dispatch_pending": "PENDING", ":updated": updated, **reconcile_asset_index_update_values(asset_id, updated)},
             )
             try:
                 asset["objectVersionId"] = version_id
