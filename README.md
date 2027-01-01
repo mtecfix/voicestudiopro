@@ -33,7 +33,7 @@ Requirements: Node.js 20+.
 | [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | Application CI and secret scan passed |
 | [#57](https://github.com/mtecfix/voicestudiopro/pull/57) | Read-only GSI1 shadow parity audit | Application CI and secret scan passed on code commit `6bc285b`; latest README-only update has no new code changes |
 | [#58](https://github.com/mtecfix/voicestudiopro/pull/58) | Bounded, exact-key S3 version/delete-marker cleanup with retryable batch-budget exhaustion | Application CI and secret scan passed on `0a86694` |
-| [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | Backend CI and secret scan passed; frontend CI still running |\n| [#60](https://github.com/mtecfix/voicestudiopro/pull/60) | Read-only GSI2 shadow audit, including legacy and terminal assets | New; CI pending |
+| [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | Application CI and secret scan passed on `1efea13` |\n| [#60](https://github.com/mtecfix/voicestudiopro/pull/60) | Read-only GSI2 shadow audit, including legacy and terminal assets | New; CI pending |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
 
@@ -63,7 +63,7 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 3. Run the read-only shadow audit repeatedly after propagation intervals and across controlled lifecycle transitions; retain the scan as fallback.
 4. Measure scan versus GSI read/write cost, index storage, throttling and hot-partition behavior before proposing runtime query cutover in a separate PR.
 5. Review PR #58's bounded cleanup behavior and CI. It caps each invocation at ten batches of up to 1,000 exact-key versions/delete markers, using S3 multi-object deletion to reduce request overhead; excess work and partial delete failures remain retryable and cannot be marked complete.
-6. Review PR #59's GSI2 backfill dry-run output in approved non-production; after apply, run PR #60's read-only GSI2 parity audit repeatedly after propagation intervals and controlled lifecycle transitions. Do not cut over revocation lookup until complete parity is demonstrated.
+6. Review PR #59's GSI2 backfill dry-run output in approved non-production; after apply, add a separate GSI2 parity audit before any revocation lookup cutover.
 7. Continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
