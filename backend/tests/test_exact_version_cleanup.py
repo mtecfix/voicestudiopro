@@ -1,0 +1,117 @@
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+os.environ.setdefault("TABLE_NAME", "voice-studio-test-table")
+os.environ.setdefault("MEDIA_BUCKET", "voice-studio-test-bucket")
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import app
+
+
+class VersionedS3:
+    def __init__(self, entries):
+        self.entries = list(entries)
+        self.list_calls = []
+        self.deleted = []
+
+    def list_object_versions(self, **kwargs):
+        self.list_calls.append(dict(kwargs))
+        prefix = kwargs["Prefix"]
+        page_size = kwargs.get("MaxKeys", 1000)
+        matching = [entry for entry in self.entries if entry["Key"].startswith(prefix)]
+        page = matching[:page_size]
+        return {
+            "Versions": [entry for entry in page if not entry.get("DeleteMarker")],
+            "DeleteMarkers": [entry for entry in page if entry.get("DeleteMarker")],
+            "IsTruncated": len(matching) > page_size,
+        }
+
+    def delete_object(self, **kwargs):
+        self.deleted.append((kwargs["Key"], kwargs["VersionId"]))
+        self.entries = [
+            entry for entry in self.entries
+            if not (
+                entry["Key"] == kwargs["Key"]
+                and entry["VersionId"] == kwargs["VersionId"]
+            )
+        ]
+
+
+class ExactVersionCleanupTests(unittest.TestCase):
+    def entry(self, key, version_id, delete_marker=False):
+        return {
+            "Key": key,
+            "VersionId": version_id,
+            "DeleteMarker": delete_marker,
+        }
+
+    def test_deletes_large_history_in_bounded_exact_key_batches(self):
+        object_key = "raw/user/session/asset"
+        entries = [
+            self.entry(object_key, f"version-{index}")
+            for index in range(1001)
+        ]
+        entries.extend([
+            self.entry(object_key + "-neighbor", "neighbor-version"),
+            self.entry(object_key + "/child", "child-version"),
+        ])
+        fake = VersionedS3(entries)
+        with patch.object(app, "s3", fake):
+            deleted = app.delete_all_exact_object_versions(object_key)
+
+        self.assertEqual(deleted, 1001)
+        self.assertEqual(len(fake.deleted), 1001)
+        self.assertEqual(len(fake.list_calls), 3)
+        self.assertTrue(all(call["MaxKeys"] == 1000 for call in fake.list_calls))
+        self.assertEqual(
+            [entry["Key"] for entry in fake.entries],
+            [object_key + "-neighbor", object_key + "/child"],
+        )
+
+    def test_deletes_versions_and_delete_markers(self):
+        object_key = "raw/user/session/asset"
+        fake = VersionedS3([
+            self.entry(object_key, "version-1"),
+            self.entry(object_key, "marker-1", delete_marker=True),
+        ])
+        with patch.object(app, "s3", fake):
+            deleted = app.delete_all_exact_object_versions(object_key)
+        self.assertEqual(deleted, 2)
+        self.assertEqual(fake.entries, [])
+
+    def test_malformed_version_id_fails_before_batch_deletion(self):
+        object_key = "raw/user/session/asset"
+        fake = VersionedS3([self.entry(object_key, "null")])
+        with patch.object(app, "s3", fake):
+            with self.assertRaises(RuntimeError):
+                app.delete_all_exact_object_versions(object_key)
+        self.assertEqual(fake.deleted, [])
+
+    def test_batch_budget_exhaustion_is_retryable_not_manual_review(self):
+        object_key = "raw/user/session/asset"
+        entries = [
+            self.entry(object_key, f"version-{index}")
+            for index in range(10001)
+        ]
+        fake = VersionedS3(entries)
+        asset = {
+            "pk": "USER#user",
+            "sk": "ASSET#asset",
+            "assetId": "asset",
+            "sessionId": "session",
+            "objectKey": object_key,
+            "state": "MEDIA_QA_PASSED",
+        }
+        with patch.object(app, "s3", fake), patch.object(app.table, "update_item") as update:
+            with self.assertRaises(app.ObjectVersionCleanupIncomplete):
+                app.cleanup_revoked_asset(asset, {"consentId": "consent"})
+        self.assertEqual(len(fake.deleted), 10000)
+        self.assertEqual(len(fake.entries), 1)
+        update.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
