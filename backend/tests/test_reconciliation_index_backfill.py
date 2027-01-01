@@ -83,6 +83,23 @@ class ReconciliationIndexBackfillTests(unittest.TestCase):
         self.assertIn("inspectionDispatchState = :dispatch_state", request["ConditionExpression"])
         self.assertEqual(request["ExpressionAttributeValues"][":gsi1pk"], "RECONCILE#ASSET")
 
+    def test_legacy_revocation_without_cleanup_state_uses_absence_condition(self):
+        item = {
+            "pk": "USER#owner-1",
+            "sk": f"REVOCATION#{CONSENT}",
+            "entityType": "CONSENT_REVOCATION",
+            "consentId": CONSENT,
+            "revokedAt": "2027-01-01T00:00:00+00:00",
+        }
+        request = backfill.build_update_request(
+            item,
+            {
+                "GSI1PK": "RECONCILE#REVOCATION",
+                "GSI1SK": f"2027-01-01T00:00:00+00:00#owner-1#{CONSENT}",
+            },
+        )
+        self.assertIn("attribute_not_exists(cleanupState)", request["ConditionExpression"])
+
     def test_terminal_update_removes_only_index_keys(self):
         item = {
             "pk": "USER#owner-1",
