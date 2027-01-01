@@ -1,8 +1,8 @@
 import unittest
 
-import reconciliation_index_backfill as backfill
-
 from fakes import ASSET, CONSENT
+
+import reconciliation_index_backfill as backfill
 
 
 class ReconciliationIndexBackfillTests(unittest.TestCase):
