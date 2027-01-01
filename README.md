@@ -14,6 +14,7 @@ The `feat/react-mvp-foundation` branch contains the first React + TypeScript bro
 ## Run the prototype
 
 Requirements: Node.js 20+.
+
 ## Current development handoff for AI agents
 
 **Use this section as the current handoff; older PR numbers and steps below this point in the repository history are superseded.** The current upload/reconciliation work is being developed as a reviewable PR stack. None of these PRs has been merged or deployed.
@@ -30,10 +31,9 @@ Requirements: Node.js 20+.
 | [#54](https://github.com/mtecfix/voicestudiopro/pull/54) | Atomic GSI1 asset-key maintenance across upload, dispatch, cancel and cleanup states | Application CI and secret scan passed |
 | [#55](https://github.com/mtecfix/voicestudiopro/pull/55) | GSI1 consent-revocation work keys and retry lifecycle | Application CI and secret scan passed |
 | [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | Application CI and secret scan passed |
+| [#57](https://github.com/mtecfix/voicestudiopro/pull/57) | Read-only GSI1 shadow parity audit | Application CI and secret scan passed on code commit `6bc285b`; latest README-only update has no new code changes |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
-
-[PR #57 — Read-only shadow audit](https://github.com/mtecfix/voicestudiopro/pull/57) is open on top of PR #56; CI is running.
 
 ### What the reconciliation index does
 
@@ -41,11 +41,13 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 - GSI1 revocation work remains present while cleanup is `REQUESTED`, `PROCESSING`, or `MANUAL_REVIEW`; it is removed when cleanup is `COMPLETE`.
 - GSI2 maps a user's consent record to its assets so revocation cleanup can find old and terminal assets.
 - The backfill tool in PR #56 is dry-run by default, bounded by item/page limits, resumable with a checkpoint, and uses conditional updates so concurrent lifecycle transitions win.
+- The PR #57 shadow audit is read-only. It compares lifecycle-derived expected GSI1 membership from a table scan against both GSI1 partitions, reports pagination completeness and consumed capacity, and refuses to claim parity when bounded reads are incomplete or records are malformed.
 
 ### Current safety and cost gates
 
 - **The scan-based reconciler remains authoritative.** No runtime GSI query or scan removal is implemented.
-- Existing records still need a resumable backfill, followed by read-only shadow queries and multi-cycle parity checks before any cutover.
+- Existing records still need a resumable backfill, followed by repeated read-only shadow audits across multiple reconciliation cycles and controlled state transitions before any cutover.
+- PR #57 CI passed (Application CI and Secret scan) on implementation commit `6bc285b`. This is code validation only; no AWS shadow audit has been run.
 - GSI projection and write amplification have storage/write costs. Measure them in an approved non-production environment before deciding whether `ALL` projection is justified.
 - Do not enable GuardDuty Malware Protection, run a paid GPU/provider job, create AWS resources, or deploy without explicit account/region, role, spend ceiling and approval.
 - Do not merge unreviewed PRs. CI results are recorded per PR above; no local test run is claimed.
@@ -53,13 +55,14 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 
 ### Next implementation steps
 
-1. Finish PR #56 CI and review its dry-run/conditional-write behavior.
-2. Add a read-only shadow query for both GSI1 partitions and compare candidate sets with the scan reconciler, including pagination and concurrent state changes.
-3. Measure scan versus GSI read/write cost and hot-partition behavior in non-production; keep the scan as fallback.
-4. Only after parity and backfill recovery are demonstrated, propose a separately reviewed runtime cutover. Do not remove the scan in the same PR as the shadow query.
-5. Continue the independent production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
+1. Review PRs #56 and #57, including conditional-write races, audit completeness and cost behavior.
+2. In an explicitly approved non-production AWS environment, dry-run and review the backfill, then apply it with a bounded checkpointed run.
+3. Run the read-only shadow audit repeatedly after propagation intervals and across controlled lifecycle transitions; retain the scan as fallback.
+4. Measure scan versus GSI read/write cost, index storage, throttling and hot-partition behavior before proposing runtime query cutover in a separate PR.
+5. Independently harden exact-version S3 cleanup for very large version histories, then continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
+
 - [Reconciliation index backfill](docs/RECONCILIATION_INDEX_BACKFILL.md)
 - [Reconciliation index shadow audit](docs/RECONCILIATION_INDEX_SHADOW_AUDIT.md)
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
