@@ -406,11 +406,22 @@ def delete_all_exact_object_versions(object_key):
                     "S3 returned an invalid version identifier during consent cleanup."
                 )
 
-        for entry in entries:
-            s3.delete_object(
-                Bucket=bucket,
-                Key=object_key,
-                VersionId=entry["VersionId"],
+        result = s3.delete_objects(
+            Bucket=bucket,
+            Delete={
+                "Objects": [
+                    {"Key": object_key, "VersionId": entry["VersionId"]}
+                    for entry in entries
+                ],
+                "Quiet": True,
+            },
+        )
+        # DeleteObjects can partially fail while returning HTTP 200. Never
+        # treat a partial response as completion; re-raise through the retry
+        # path so the next pass re-lists the remaining exact-key versions.
+        if result.get("Errors"):
+            raise ObjectVersionCleanupIncomplete(
+                "S3 reported one or more version-delete failures; cleanup will retry."
             )
         deleted_count += len(entries)
 
