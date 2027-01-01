@@ -24,7 +24,7 @@ For a full parity result, every scan and index query must reach the end of pagin
 - `NOT_EVALUATED_INCOMPLETE`: at least one source reached the page limit; no parity conclusion is made.
 - `NOT_EVALUATED_MALFORMED_RECORDS`: the complete scan found active records that cannot be safely classified.
 
-Run the audit repeatedly across multiple reconciliation cycles and during controlled state transitions. A single passing snapshot is not enough to prove that index maintenance is race-safe.
+DynamoDB GSIs are eventually consistent, and the scan and index queries are not a transactional snapshot. A transient mismatch can therefore reflect index propagation delay or a concurrent lifecycle transition rather than a durable defect. Re-run after a propagation/quiet interval and investigate persistent mismatches before treating them as index-maintenance failures. Run the audit repeatedly across multiple reconciliation cycles and during controlled state transitions. A single passing snapshot is not enough to prove that index maintenance is race-safe.
 
 ## Cost and rollout gate
 
