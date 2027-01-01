@@ -1,5 +1,7 @@
 import unittest
 
+from fakes import ASSET  # Adds the backend directory to sys.path for unittest discovery.
+
 import reconciliation_index_shadow_audit as audit
 
 
