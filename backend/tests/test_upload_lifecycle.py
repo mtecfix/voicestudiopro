@@ -72,6 +72,8 @@ class UploadLifecycleTests(unittest.TestCase):
             "USER#user-1#CONSENT#44444444-4444-4444-4444-444444444444",
         )
         self.assertEqual(asset["GSI2SK"], f"ASSET#{payload['assetId']}")
+        self.assertEqual(asset["GSI1PK"], "RECONCILE#ASSET")
+        self.assertTrue(asset["GSI1SK"].endswith(f"#{payload['assetId']}"))
 
     def test_reconciliation_asset_index_keys_are_time_ordered(self):
         self.assertEqual(
@@ -206,6 +208,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "UPLOADED")
         self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
         self.assertEqual(len(self.s3.completed), 1)
+        self.assertEqual(self.table.items[KEY]["GSI1PK"], "RECONCILE#ASSET")
 
         self.queue.error = None
         status, payload = self.call(COMPLETE)
@@ -213,6 +216,8 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(payload["state"], "INSPECTION_QUEUED")
         self.assertEqual(len(self.s3.completed), 1)
         self.assertEqual(len(self.queue.messages), 1)
+        self.assertNotIn("GSI1PK", self.table.items[KEY])
+        self.assertNotIn("GSI1SK", self.table.items[KEY])
 
     def test_repeated_complete_does_not_requeue_already_dispatched_asset(self):
         self.assertEqual(self.call(COMPLETE)[0], 202)
@@ -285,6 +290,8 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.call(CANCEL)[0], 200)
         self.assertEqual(self.call(COMPLETE)[0], 409)
         self.assertEqual(self.s3.completed, [])
+        self.assertNotIn("GSI1PK", self.table.items[KEY])
+        self.assertNotIn("GSI1SK", self.table.items[KEY])
 
     def test_completion_wins_race_then_cancel_is_rejected(self):
         self.table.items[KEY]["state"] = "COMPLETING"
@@ -361,10 +368,14 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.table.items[KEY]["actualSizeBytes"], 4096)
         self.assertEqual(self.table.items[KEY]["objectVersionId"], "version-1")
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "PENDING")
+        self.assertEqual(self.table.items[KEY]["GSI1PK"], "RECONCILE#ASSET")
+        self.assertTrue(self.table.items[KEY]["GSI1SK"].endswith(f"#{ASSET}"))
 
         dispatch = app.reconcile_handler({}, None)
         self.assertEqual(dispatch["recovered"], 1)
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "QUEUED")
+        self.assertNotIn("GSI1PK", self.table.items[KEY])
+        self.assertNotIn("GSI1SK", self.table.items[KEY])
         self.assertEqual(len(self.queue.messages), 1)
 
     def test_inspection_dispatch_waits_for_exact_version_clean_scan_tag(self):
@@ -417,6 +428,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(body["state"], "MALWARE_SCAN_PENDING")
         self.assertEqual(self.state(), "UPLOADED")
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "PENDING")
+        self.assertEqual(self.table.items[KEY]["GSI1PK"], "RECONCILE#ASSET")
         self.assertEqual(self.queue.messages, [])
 
     def test_complete_quarantines_threat_tag_without_queueing(self):
@@ -428,6 +440,7 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(body["state"], "QUARANTINED")
         self.assertEqual(self.state(), "QUARANTINED")
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "BLOCKED")
+        self.assertNotIn("GSI1PK", self.table.items[KEY])
         self.assertEqual(self.queue.messages, [])
 
     def test_complete_sends_failed_scan_to_manual_review(self):
