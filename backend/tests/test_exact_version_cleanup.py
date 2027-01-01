@@ -109,14 +109,14 @@ class ExactVersionCleanupTests(unittest.TestCase):
         }
         session = {"consentId": consent_id}
         revocation = {"consentId": consent_id, "cleanupState": "REQUESTED"}
-        with patch.object(app.table, "scan", return_value={"Items": [asset]}), \\
+        with patch.object(app.table, "scan", return_value={"Items": [asset]}), \
              patch.object(app.table, "get_item", side_effect=[
                  {"Item": session}, {}, {"Item": session}, {"Item": revocation}
-             ]), \\
+             ]), \
              patch.object(app, "find_current_object_version", return_value={
                  "versionId": "version-1", "size": 4096
-             }), \\
-             patch.object(app, "delete_all_exact_object_versions", side_effect=app.ObjectVersionCleanupIncomplete), \\
+             }), \
+             patch.object(app, "delete_all_exact_object_versions", side_effect=app.ObjectVersionCleanupIncomplete), \
              patch.object(app.table, "update_item") as update:
             summary = app.reconcile_handler({}, None)
 
