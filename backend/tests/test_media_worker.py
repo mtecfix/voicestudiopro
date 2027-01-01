@@ -358,6 +358,57 @@ class MediaWorkerTests(unittest.TestCase):
         self.assertEqual(s3.calls, [])
         decoder.assert_not_called()
 
+    def test_quarantined_asset_redelivery_is_idempotently_acknowledged(self):
+        table = make_table(state="QUARANTINED")
+        s3 = FakeS3()
+        s3.malware_scan_status = "THREATS_FOUND"
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        result = process_inspection_job(
+            make_job(), table, s3, BUCKET, LIMITS,
+            decoder=decoder, acoustic_analyzer=good_acoustic,
+        )
+        self.assertTrue(result["idempotent"])
+        self.assertEqual(result["state"], "QUARANTINED")
+        self.assertEqual(s3.calls, [])
+        self.assertEqual(s3.tagging_calls, [])
+        decoder.assert_not_called()
+
+    def test_manual_review_asset_redelivery_is_idempotently_acknowledged(self):
+        table = make_table(state="MALWARE_SCAN_REVIEW")
+        s3 = FakeS3()
+        decoder = mock.Mock(side_effect=AssertionError("decoder must not run"))
+        result = process_inspection_job(
+            make_job(), table, s3, BUCKET, LIMITS,
+            decoder=decoder, acoustic_analyzer=good_acoustic,
+        )
+        self.assertTrue(result["idempotent"])
+        self.assertEqual(result["state"], "MALWARE_SCAN_REVIEW")
+        self.assertEqual(s3.calls, [])
+        self.assertEqual(s3.tagging_calls, [])
+        decoder.assert_not_called()
+
+    def test_quarantined_and_manual_review_sqs_redeliveries_are_acknowledged(self):
+        for terminal_state in ("QUARANTINED", "MALWARE_SCAN_REVIEW"):
+            with self.subTest(state=terminal_state):
+                table = make_table(state=terminal_state)
+                s3 = FakeS3()
+                record = {
+                    "messageId": f"redelivery-{terminal_state.lower()}",
+                    "body": json.dumps({
+                        "schemaVersion": 1, "eventId": "event-123", "ownerId": OWNER,
+                        "sessionId": SESSION, "assetId": ASSET, "bucket": BUCKET,
+                        "objectKey": KEY, "versionId": VERSION,
+                    }),
+                }
+                result = handle_sqs_event(
+                    {"Records": [record]}, table, s3, BUCKET, LIMITS,
+                    decoder=mock.Mock(side_effect=AssertionError("decoder must not run")),
+                    acoustic_analyzer=good_acoustic,
+                )
+                self.assertEqual(result, {"batchItemFailures": []})
+                self.assertEqual(s3.calls, [])
+                self.assertEqual(s3.tagging_calls, [])
+
     def test_already_revoked_asset_is_idempotently_acknowledged(self):
         table = make_table(state="CONSENT_REVOKED")
         s3 = FakeS3()
