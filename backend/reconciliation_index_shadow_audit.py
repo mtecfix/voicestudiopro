@@ -1,12 +1,10 @@
-"""Read-only parity audit for the sparse reconciliation GSI1 index.
-
-The tool compares lifecycle-derived expected membership from a table scan with
-actual GSI1 query results. It never writes or changes reconciliation behavior.
-"""
+"""Read-only parity audit for the sparse reconciliation GSI1 index."""
 import argparse
 import json
 import os
 import sys
+
+from boto3.dynamodb.conditions import Attr, Key
 
 from reconciliation_index_backfill import desired_index_keys
 
@@ -51,9 +49,7 @@ def scan_expected(table, page_size, max_pages):
     start_key = None
     while pages < max_pages:
         request = {
-            "FilterExpression": __import__("boto3").dynamodb.conditions.Attr("entityType").is_in(
-                ["ASSET", "CONSENT_REVOCATION"]
-            ),
+            "FilterExpression": Attr("entityType").is_in(["ASSET", "CONSENT_REVOCATION"]),
             "ProjectionExpression": "pk, sk, entityType, assetId, consentId, #state, inspectionDispatchState, createdAt, updatedAt, revokedAt, cleanupState, cleanupUpdatedAt",
             "ExpressionAttributeNames": {"#state": "state"},
             "Limit": page_size,
@@ -68,11 +64,7 @@ def scan_expected(table, page_size, max_pages):
             try:
                 keys = desired_index_keys(item)
             except (KeyError, TypeError, ValueError) as exc:
-                malformed.append({
-                    "pk": item.get("pk"),
-                    "sk": item.get("sk"),
-                    "error": str(exc),
-                })
+                malformed.append({"pk": item.get("pk"), "sk": item.get("sk"), "error": str(exc)})
                 continue
             if keys is not None:
                 expected.append({"pk": item["pk"], "sk": item["sk"], **keys})
@@ -93,8 +85,6 @@ def query_actual(table, page_size, max_pages):
     capacity_units = 0.0
     pages_by_partition = {}
     complete_by_partition = {}
-    from boto3.dynamodb.conditions import Key
-
     for partition in PARTITIONS:
         start_key = None
         pages = 0
@@ -117,7 +107,6 @@ def query_actual(table, page_size, max_pages):
                 break
         pages_by_partition[partition] = pages
         complete_by_partition[partition] = not bool(start_key)
-
     return {
         "items": actual,
         "pages_by_partition": pages_by_partition,
@@ -146,53 +135,10 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     import boto3
-    from boto3.dynamodb.conditions import Attr
-
-    # Resolve Attr from boto3 after dependencies are available in the runtime.
-    global scan_expected
-    original_scan_expected = scan_expected
-
-    def scan_with_attr(table, page_size, max_pages):
-        expected = []
-        malformed = []
-        capacity_units = 0.0
-        pages = 0
-        start_key = None
-        while pages < max_pages:
-            request = {
-                "FilterExpression": Attr("entityType").is_in(["ASSET", "CONSENT_REVOCATION"]),
-                "ProjectionExpression": "pk, sk, entityType, assetId, consentId, #state, inspectionDispatchState, createdAt, updatedAt, revokedAt, cleanupState, cleanupUpdatedAt",
-                "ExpressionAttributeNames": {"#state": "state"},
-                "Limit": page_size,
-                "ReturnConsumedCapacity": "TOTAL",
-            }
-            if start_key:
-                request["ExclusiveStartKey"] = start_key
-            response = table.scan(**request)
-            pages += 1
-            capacity_units += _capacity_units(response)
-            for item in response.get("Items", []):
-                try:
-                    keys = desired_index_keys(item)
-                except (KeyError, TypeError, ValueError) as exc:
-                    malformed.append({"pk": item.get("pk"), "sk": item.get("sk"), "error": str(exc)})
-                    continue
-                if keys is not None:
-                    expected.append({"pk": item["pk"], "sk": item["sk"], **keys})
-            start_key = response.get("LastEvaluatedKey")
-            if not start_key:
-                break
-        return {
-            "items": expected,
-            "malformed": malformed,
-            "pages": pages,
-            "capacity_units": capacity_units,
-            "complete": not bool(start_key),
-        }
 
     resource_args = {"region_name": args.region} if args.region else {}
     table = boto3.resource("dynamodb", **resource_args).Table(args.table_name)
-    expected_result = scan_with_attr(table, args.page_size, args.max_pages)
+    expected_result = scan_expected(table, args.page_size, args.max_pages)
     actual_result = query_actual(table, args.page_size, args.max_pages)
     complete = expected_result["complete"] and actual_result["complete"]
     report = {
