@@ -165,6 +165,15 @@ class FakeS3:
         if kwargs.get("VersionId") == "version-1":
             self.object_exists = False
 
+    def delete_objects(self, **kwargs):
+        self._maybe_fail("delete")
+        objects = kwargs["Delete"]["Objects"]
+        for item in objects:
+            self.deleted.append((item["Key"], item.get("VersionId")))
+            if item.get("VersionId") == "version-1":
+                self.object_exists = False
+        return {"Deleted": copy.deepcopy(objects)}
+
     def get_object_tagging(self, **kwargs):
         self._maybe_fail("tagging")
         self.tagging_calls.append((kwargs["Key"], kwargs.get("VersionId")))
