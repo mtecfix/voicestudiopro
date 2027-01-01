@@ -119,7 +119,7 @@ def read_expected(table, assets):
             expected.append(entry)
             partitions.add(entry["GSI2PK"])
             # Query any existing partition too, so stale/wrong memberships are visible.
-            if isinstance(asset.get("GSI2PK"), str) and asset["GSI2PK"].startswith("USER#"):
+            if isinstance(asset.get("GSI2PK"), str) and asset["GSI2PK"]:
                 partitions.add(asset["GSI2PK"])
         except (KeyError, TypeError, ValueError) as exc:
             malformed.append({"pk": asset.get("pk"), "sk": asset.get("sk"), "error": str(exc)})
