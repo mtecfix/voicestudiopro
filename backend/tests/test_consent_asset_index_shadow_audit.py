@@ -57,6 +57,23 @@ class ConsentAssetIndexShadowAuditTests(unittest.TestCase):
         self.assertEqual(result["unexpected_count"], 1)
         self.assertEqual(result["wrong_key_count"], 1)
 
+
+    def test_audit_queries_existing_noncanonical_partition_to_find_stale_entries(self):
+        class Table:
+            def get_item(self, **kwargs):
+                return {"Item": {"entityType": "SESSION", "consentId": CONSENT}}
+
+        asset = {
+            "pk": "USER#user-1",
+            "sk": f"ASSET#{ASSET}",
+            "assetId": ASSET,
+            "sessionId": SESSION,
+            "GSI2PK": "BROKEN-OLD-PARTITION",
+        }
+        result = audit.read_expected(Table(), [asset])
+        self.assertIn("BROKEN-OLD-PARTITION", result["partitions"])
+        self.assertIn(f"USER#user-1#CONSENT#{CONSENT}", result["partitions"])
+
     def test_capacity_units_defaults_to_zero(self):
         self.assertEqual(audit.capacity_units({}), 0.0)
         self.assertEqual(audit.capacity_units({"ConsumedCapacity": {"CapacityUnits": 3}}), 3.0)
