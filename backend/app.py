@@ -567,13 +567,15 @@ def reconcile_handler(event, context):
                     target_state = "UPLOADED"
                     size = actual_size
 
-            values = {":target": target_state, ":completing": "COMPLETING", ":updated": now()}
-            update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn"
+            updated = now()
+            values = {":target": target_state, ":completing": "COMPLETING", ":updated": updated}
+            update = "SET #state = :target, updatedAt = :updated REMOVE expiresIn, GSI1PK, GSI1SK"
             if size is not None:
-                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size, objectVersionId = :version_id, inspectionDispatchState = :dispatch_pending REMOVE expiresIn"
+                update = "SET #state = :target, updatedAt = :updated, actualSizeBytes = :size, objectVersionId = :version_id, inspectionDispatchState = :dispatch_pending, GSI1PK = :reconcile_pk, GSI1SK = :reconcile_sk REMOVE expiresIn"
                 values[":size"] = size
                 values[":version_id"] = version_id
                 values[":dispatch_pending"] = "PENDING"
+                values.update(reconcile_asset_index_keys(asset["assetId"], updated))
             try:
                 table.update_item(
                     Key={"pk": asset["pk"], "sk": asset["sk"]},
