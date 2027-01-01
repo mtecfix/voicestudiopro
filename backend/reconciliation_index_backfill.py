@@ -97,12 +97,14 @@ def build_update_request(item, desired):
             condition += " AND cleanupState = :cleanup_state"
             condition_values[":cleanup_state"] = item["cleanupState"]
 
-    return {
+    request = {
         "UpdateExpression": expression,
         "ConditionExpression": condition,
-        "ExpressionAttributeNames": condition_names,
         "ExpressionAttributeValues": {**condition_values, **values},
     }
+    if condition_names:
+        request["ExpressionAttributeNames"] = condition_names
+    return request
 
 
 def parse_args(argv=None):
@@ -138,21 +140,22 @@ def main(argv=None):
     resource_args = {"region_name": args.region} if args.region else {}
     table = boto3.resource("dynamodb", **resource_args).Table(args.table_name)
     start_key = args.resume_from
-    scanned = planned = written = unchanged = raced = failed = 0
+    scanned = evaluated = planned = written = unchanged = raced = failed = 0
     next_start_key = start_key
     stop_on_error = False
 
-    while scanned < args.max_items:
+    while evaluated < args.max_items:
         scan_args = {
             "FilterExpression": Attr("entityType").is_in(["ASSET", "CONSENT_REVOCATION"]),
             "ProjectionExpression": "pk, sk, entityType, assetId, consentId, #state, inspectionDispatchState, createdAt, updatedAt, revokedAt, cleanupState, cleanupUpdatedAt, GSI1PK, GSI1SK",
             "ExpressionAttributeNames": {"#state": "state"},
-            "Limit": min(args.page_size, args.max_items - scanned),
+            "Limit": min(args.page_size, args.max_items - evaluated),
         }
         if next_start_key:
             scan_args["ExclusiveStartKey"] = next_start_key
         page = table.scan(**scan_args)
         items = page.get("Items", [])
+        evaluated += page.get("ScannedCount", len(items))
         page_start_key = next_start_key
         for item in items:
             scanned += 1
@@ -188,12 +191,13 @@ def main(argv=None):
             next_start_key = page_start_key
             break
         next_start_key = page.get("LastEvaluatedKey")
-        if not next_start_key or scanned >= args.max_items:
+        if not next_start_key or evaluated >= args.max_items:
             break
 
     print(json.dumps({
         "mode": "apply" if args.apply else "dry-run",
         "scanned": scanned,
+        "evaluated": evaluated,
         "planned": planned,
         "written": written,
         "unchanged": unchanged,
