@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 
-from fakes import ASSET, OTHER_SESSION, SESSION, ClientError, FakeS3, FakeTable, event, records
+from fakes import ASSET, CONSENT, OTHER_SESSION, SESSION, ClientError, FakeS3, FakeTable, event, records
 
 import app
 
@@ -10,6 +10,7 @@ CANCEL = "POST /recording-sessions/{sessionId}/assets/{assetId}/cancel"
 COMPLETE = "POST /recording-sessions/{sessionId}/assets/{assetId}/complete"
 RESUME = "POST /recording-sessions/{sessionId}/assets/{assetId}/resume"
 CREATE_ASSET = "POST /recording-sessions/{sessionId}/assets"
+REVOKE = "POST /consent-records/{consentId}/revoke"
 PARTS = {"parts": [{"partNumber": 1, "etag": '"0123456789abcdef0123456789abcdef"'}]}
 KEY = ("USER#user-1", f"ASSET#{ASSET}")
 
@@ -100,6 +101,21 @@ class UploadLifecycleTests(unittest.TestCase):
                 ":reconcile_sk": f"2027-01-01T00:00:00+00:00#{ASSET}",
             },
         )
+
+    def test_revocation_index_keys_are_owner_scoped_and_time_ordered(self):
+        self.assertEqual(
+            app.reconcile_revocation_index_keys(
+                "user-1",
+                CONSENT,
+                "2027-01-01T00:00:00+00:00",
+            ),
+            {
+                "GSI1PK": "RECONCILE#REVOCATION",
+                "GSI1SK": f"2027-01-01T00:00:00+00:00#user-1#{CONSENT}",
+            },
+        )
+        with self.assertRaises(ValueError):
+            app.reconcile_revocation_index_keys("bad/owner", CONSENT, "2027-01-01T00:00:00+00:00")
 
     def test_consent_asset_index_keys_are_owner_scoped(self):
         self.assertEqual(
@@ -465,6 +481,30 @@ class UploadLifecycleTests(unittest.TestCase):
         self.assertEqual(self.state(), "MALWARE_SCAN_REVIEW")
         self.assertEqual(self.table.items[KEY]["inspectionDispatchState"], "BLOCKED")
         self.assertEqual(self.queue.messages, [])
+
+    def test_revocation_work_index_tracks_retry_and_clears_on_completion(self):
+        revoke_event = event(REVOKE)
+        revoke_event["pathParameters"] = {"consentId": CONSENT}
+
+        response = app.handler(revoke_event, None)
+        self.assertEqual(response["statusCode"], 200)
+        revocation_key = ("USER#user-1", f"REVOCATION#{CONSENT}")
+        revocation = self.table.items[revocation_key]
+        self.assertEqual(revocation["GSI1PK"], "RECONCILE#REVOCATION")
+        self.assertTrue(revocation["GSI1SK"].endswith(f"#user-1#{CONSENT}"))
+
+        self.s3.errors["delete"] = ClientError("InternalError")
+        first = app.reconcile_handler({}, None)
+        self.assertEqual(first["failed"], 1)
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "PROCESSING")
+        self.assertEqual(self.table.items[revocation_key]["GSI1PK"], "RECONCILE#REVOCATION")
+
+        self.s3.errors.pop("delete")
+        second = app.reconcile_handler({}, None)
+        self.assertEqual(second["recovered"], 1)
+        self.assertEqual(self.table.items[revocation_key]["cleanupState"], "COMPLETE")
+        self.assertNotIn("GSI1PK", self.table.items[revocation_key])
+        self.assertNotIn("GSI1SK", self.table.items[revocation_key])
 
     def test_revocation_cleanup_deletes_exact_uploaded_object_version(self):
         self.table.items[KEY]["state"] = "MEDIA_QA_PASSED"
