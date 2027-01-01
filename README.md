@@ -60,7 +60,7 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 2. In an explicitly approved non-production AWS environment, dry-run and review the backfill, then apply it with a bounded checkpointed run.
 3. Run the read-only shadow audit repeatedly after propagation intervals and across controlled lifecycle transitions; retain the scan as fallback.
 4. Measure scan versus GSI read/write cost, index storage, throttling and hot-partition behavior before proposing runtime query cutover in a separate PR.
-5. Review PR #58's bounded cleanup behavior and CI. It caps each invocation at ten batches of up to 1,000 exact-key versions/delete markers; excess work remains retryable and cannot be marked complete.
+5. Review PR #58's bounded cleanup behavior and CI. It caps each invocation at ten batches of up to 1,000 exact-key versions/delete markers, using S3 multi-object deletion to reduce request overhead; excess work and partial delete failures remain retryable and cannot be marked complete.
 6. Continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
