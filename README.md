@@ -34,7 +34,7 @@ Requirements: Node.js 20+.
 | [#57](https://github.com/mtecfix/voicestudiopro/pull/57) | Read-only GSI1 shadow parity audit | Application CI and secret scan passed on code commit `6bc285b`; latest README-only update has no new code changes |
 | [#58](https://github.com/mtecfix/voicestudiopro/pull/58) | Bounded, exact-key S3 version/delete-marker cleanup with retryable batch-budget exhaustion | Application CI and secret scan passed on `0a86694` |
 | [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | Application CI and secret scan passed on `1efea13` |
-| [#61](https://github.com/mtecfix/voicestudiopro/pull/61) | Read-only GSI2 shadow audit, including legacy and terminal assets | Application CI and secret scan passed on `deac1b4` |
+| [#61](https://github.com/mtecfix/voicestudiopro/pull/61) | Read-only GSI2 shadow audit, including legacy and terminal assets | Application CI and secret scan passed on code commit `deac1b4`; latest README-only commit not separately tested |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
 
@@ -60,13 +60,14 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 
 ### Next implementation steps
 
-1. Review PRs #56 and #57, including conditional-write races, audit completeness and cost behavior.
-2. In an explicitly approved non-production AWS environment, dry-run and review the backfill, then apply it with a bounded checkpointed run.
-3. Run the read-only shadow audit repeatedly after propagation intervals and across controlled lifecycle transitions; retain the scan as fallback.
-4. Measure scan versus GSI read/write cost, index storage, throttling and hot-partition behavior before proposing runtime query cutover in a separate PR.
-5. Review PR #58's bounded cleanup behavior and CI. It caps each invocation at ten batches of up to 1,000 exact-key versions/delete markers, using S3 multi-object deletion to reduce request overhead; excess work and partial delete failures remain retryable and cannot be marked complete.
-6. Review PR #59's GSI2 backfill dry-run output in approved non-production; after apply, add a separate GSI2 parity audit before any revocation lookup cutover.
-7. Continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
+1. Review PRs #56, #57, and #61, including conditional-write races, audit completeness and cost behavior.
+2. Use the [non-production index validation runbook](docs/NONPRODUCTION_INDEX_VALIDATION_RUNBOOK.md) only after the required account/role/region, bounded capacity and spend approvals are recorded.
+3. In an explicitly approved non-production AWS environment, dry-run and review the backfills, then apply them with bounded checkpointed runs.
+4. Run the read-only shadow audits repeatedly after propagation intervals and across controlled lifecycle transitions; retain the scan as fallback.
+5. Measure scan versus GSI read/write cost, index storage, throttling and hot-partition behavior before proposing runtime query cutover in a separate PR.
+6. Review PR #58's bounded cleanup behavior and CI. It caps each invocation at ten batches of up to 1,000 exact-key versions/delete markers, using S3 multi-object deletion to reduce request overhead; excess work and partial delete failures remain retryable and cannot be marked complete.
+7. Review PR #59's GSI2 backfill dry-run output in approved non-production; after apply, add a separate GSI2 parity audit before any revocation lookup cutover.
+8. Continue production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
 
@@ -74,6 +75,7 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 - [Reconciliation index shadow audit](docs/RECONCILIATION_INDEX_SHADOW_AUDIT.md)
 - [Consent asset index backfill](docs/CONSENT_ASSET_INDEX_BACKFILL.md)
 - [Consent asset index shadow audit](docs/CONSENT_ASSET_INDEX_SHADOW_AUDIT.md)
+- [Non-production index validation runbook](docs/NONPRODUCTION_INDEX_VALIDATION_RUNBOOK.md)
 - [Exact-version consent cleanup](docs/EXACT_VERSION_CLEANUP.md)
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
 - [Market research](docs/MARKET_RESEARCH.md)
