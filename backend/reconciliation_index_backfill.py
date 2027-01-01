@@ -96,6 +96,8 @@ def build_update_request(item, desired):
         if "cleanupState" in item:
             condition += " AND cleanupState = :cleanup_state"
             condition_values[":cleanup_state"] = item["cleanupState"]
+        else:
+            condition += " AND attribute_not_exists(cleanupState)"
 
     request = {
         "UpdateExpression": expression,
