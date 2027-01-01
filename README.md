@@ -33,7 +33,7 @@ Requirements: Node.js 20+.
 | [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | Application CI and secret scan passed |
 | [#57](https://github.com/mtecfix/voicestudiopro/pull/57) | Read-only GSI1 shadow parity audit | Application CI and secret scan passed on code commit `6bc285b`; latest README-only update has no new code changes |
 | [#58](https://github.com/mtecfix/voicestudiopro/pull/58) | Bounded, exact-key S3 version/delete-marker cleanup with retryable batch-budget exhaustion | Application CI and secret scan passed on `0a86694` |
-| [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | New; CI pending |
+| [#59](https://github.com/mtecfix/voicestudiopro/pull/59) | Dry-run-first, resumable GSI2 consent-to-assets backfill utility | Application CI and secret scan passed on `1efea13` |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
 
