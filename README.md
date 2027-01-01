@@ -29,9 +29,11 @@ Requirements: Node.js 20+.
 | [#53](https://github.com/mtecfix/voicestudiopro/pull/53) | Sparse GSI1 reconciliation work index schema and asset keys | Application CI and secret scan passed |
 | [#54](https://github.com/mtecfix/voicestudiopro/pull/54) | Atomic GSI1 asset-key maintenance across upload, dispatch, cancel and cleanup states | Application CI and secret scan passed |
 | [#55](https://github.com/mtecfix/voicestudiopro/pull/55) | GSI1 consent-revocation work keys and retry lifecycle | Application CI and secret scan passed |
-| [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | CI pending |
+| [#56](https://github.com/mtecfix/voicestudiopro/pull/56) | Dry-run-first, resumable GSI1 backfill utility and documentation | Application CI and secret scan passed |
 
 The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separately captures the indexed-reconciliation design and operating-cost guardrails. It is not part of the current code stack. PR #49 is superseded by #50. Older reconciliation branches based on the diverged PR #44 should not be used as the implementation base.
+
+[PR #57 — Read-only shadow audit](https://github.com/mtecfix/voicestudiopro/pull/57) is now open on top of PR #56; its CI is pending.
 
 ### What the reconciliation index does
 
