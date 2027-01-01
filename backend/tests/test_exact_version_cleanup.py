@@ -16,6 +16,8 @@ class VersionedS3:
         self.entries = list(entries)
         self.list_calls = []
         self.deleted = []
+        self.delete_batches = []
+        self.delete_errors = []
 
     def list_object_versions(self, **kwargs):
         self.list_calls.append(dict(kwargs))
@@ -29,15 +31,22 @@ class VersionedS3:
             "IsTruncated": len(matching) > page_size,
         }
 
-    def delete_object(self, **kwargs):
-        self.deleted.append((kwargs["Key"], kwargs["VersionId"]))
+    def delete_objects(self, **kwargs):
+        objects = kwargs["Delete"]["Objects"]
+        self.delete_batches.append(list(objects))
+        if self.delete_errors:
+            return {"Errors": list(self.delete_errors)}
+        for item in objects:
+            self.deleted.append((item["Key"], item["VersionId"]))
         self.entries = [
             entry for entry in self.entries
-            if not (
-                entry["Key"] == kwargs["Key"]
-                and entry["VersionId"] == kwargs["VersionId"]
+            if not any(
+                entry["Key"] == item["Key"]
+                and entry["VersionId"] == item["VersionId"]
+                for item in objects
             )
         ]
+        return {"Deleted": list(objects)}
 
 
 class ExactVersionCleanupTests(unittest.TestCase):
@@ -64,6 +73,7 @@ class ExactVersionCleanupTests(unittest.TestCase):
 
         self.assertEqual(deleted, 1001)
         self.assertEqual(len(fake.deleted), 1001)
+        self.assertEqual([len(batch) for batch in fake.delete_batches], [1000, 1])
         self.assertEqual(len(fake.list_calls), 3)
         self.assertTrue(all(call["MaxKeys"] == 1000 for call in fake.list_calls))
         self.assertEqual(
@@ -81,6 +91,16 @@ class ExactVersionCleanupTests(unittest.TestCase):
             deleted = app.delete_all_exact_object_versions(object_key)
         self.assertEqual(deleted, 2)
         self.assertEqual(fake.entries, [])
+
+    def test_partial_s3_delete_objects_response_remains_retryable(self):
+        object_key = "raw/user/session/asset"
+        fake = VersionedS3([self.entry(object_key, "version-1")])
+        fake.delete_errors = [{"Key": object_key, "VersionId": "version-1", "Code": "InternalError"}]
+        with patch.object(app, "s3", fake):
+            with self.assertRaises(app.ObjectVersionCleanupIncomplete):
+                app.delete_all_exact_object_versions(object_key)
+        self.assertEqual(fake.deleted, [])
+        self.assertEqual(len(fake.entries), 1)
 
     def test_malformed_version_id_fails_before_batch_deletion(self):
         object_key = "raw/user/session/asset"
@@ -145,6 +165,7 @@ class ExactVersionCleanupTests(unittest.TestCase):
             with self.assertRaises(app.ObjectVersionCleanupIncomplete):
                 app.cleanup_revoked_asset(asset, {"consentId": "consent"})
         self.assertEqual(len(fake.deleted), 10000)
+        self.assertEqual(len(fake.delete_batches), 10)
         self.assertEqual(len(fake.entries), 1)
         update.assert_not_called()
 
