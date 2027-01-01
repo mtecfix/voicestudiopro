@@ -60,6 +60,8 @@ The docs-only [PR #50](https://github.com/mtecfix/voicestudiopro/pull/50) separa
 5. Continue the independent production gates: malware scan configuration, acoustic QA acceptance corpus, retention/deletion verification, audit evidence, workspace authorization, FFmpeg licensing review and non-production AWS integration tests.
 
 ## Documentation
+- [Reconciliation index backfill](docs/RECONCILIATION_INDEX_BACKFILL.md)
+- [Reconciliation index shadow audit](docs/RECONCILIATION_INDEX_SHADOW_AUDIT.md)
 - [Product overview](docs/PRODUCT_OVERVIEW.md)
 - [Market research](docs/MARKET_RESEARCH.md)
 - [System architecture](docs/SYSTEM_ARCHITECTURE.md)
